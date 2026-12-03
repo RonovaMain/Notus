@@ -175,6 +175,55 @@ def _chat():
     cp.think_combo.setCurrentIndex(2)
 
 
+@step("chat: code blocks, copy/save buttons, project archive as tree, model asks for files")
+def _projects():
+    import zipfile
+    win = ctx["win"]; cp = win.chat_page; srv = ctx["srv"]
+    # a bubble with two named code blocks gets code widgets and the ZIP button
+    b = cp.view.add_bubble("assistant")
+    b.set_content("**a.py**\n```python\nx = 1\n```\n**b.py**\n```python\ny = 2\n```\nbye")
+    b.set_meta("1 tok/s"); b._copy_all(); b._parts[1][1]._copy()
+    assert len(b._blocks) == 2 and [x.name for x in b._blocks] == ["a.py", "b.py"], b._blocks
+    b.set_content("**a.py**\n```python\nx = 1\ny = 3\n```"); b.set_error("boom")
+    # archive -> tree
+    z = TMP / "proj.zip"
+    with zipfile.ZipFile(z, "w") as zf:
+        zf.writestr("proj/src/Main.kt", "fun main() {}\n"); zf.writestr("proj/README.md", "# hi\n"); zf.writestr("proj/build/out.bin", "x")
+    cp._ask_project = lambda name, lst: ("tree", [])
+    cp.pending_files, cp.pending_images, cp.pending_projects = [], [], []
+    cp.attach_paths([str(z)])
+    assert len(cp.pending_projects) == 1 and cp.pending_projects[0]["mode"] == "tree", cp.pending_projects
+    cp._ask_project = lambda name, lst: ("full", ["README.md", "src/Main.kt"])
+    cp.attach_paths([str(z)]); assert cp.pending_projects[1]["mode"] == "full"
+    cp.pending_projects.pop()
+    cp.input.toPlainText = lambda: "fix main"; cp.input.clear = lambda: None
+    cp.on_send()
+    m = cp.chat.messages[-1]
+    assert m.get("pin") and m["archives"][0]["name"] == "proj.zip" and m["files"][0]["group"] == "proj.zip", m
+    w = cp.worker; assert w is not None
+    w.token.emit("Let me look.\n[[open: src/Main.kt]]")
+    w.done.emit({"tokens": 5, "seconds": 1.0, "tps": 5.0, "prompt_n": 5, "cache_n": 0})
+    auto = cp.chat.messages[-1]
+    assert auto.get("auto") and auto["files"][0]["text"].startswith("fun main"), cp.chat.messages[-2:]
+    cp._generate()                                   # what the QTimer.singleShot(0, ...) does
+    assert cp.worker is not None, "automatic follow-up did not start"
+    cp.worker.token.emit("done, no more requests")
+    cp.worker.done.emit({"tokens": 3, "seconds": 1.0, "tps": 3.0})
+    assert cp.worker is None and cp.chat.messages[-1]["role"] == "assistant"
+    cp.set_chat(cp.chat)
+    cp.attach_paths([str(TMP)])                      # a folder is a project too (dialog is stubbed)
+    cp.pending_projects = []
+    win.chats.delete(cp.chat.id)
+
+
+@step("about page, Boosty link")
+def _about():
+    from notus import DONATE_URL
+    from notus.ui.about_page import AboutPage
+    assert DONATE_URL == "https://boosty.to/ronovamain/donate"
+    AboutPage(ctx["win"].ctx)
+
+
 @step("sharing: start gateway, query it over HTTP, stop")
 def _share():
     win = ctx["win"]; sp = win.share_page

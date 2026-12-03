@@ -5,10 +5,10 @@
 
 #define MyAppName "Notus"
 #ifndef MyAppVersion
-  #define MyAppVersion "0.3.1"
+  #define MyAppVersion "0.4.6"
 #endif
-#define MyAppPublisher "RonovaDev"
-; TODO: put the real link to your repository here (same as REPO_URL in notus/__init__.py)
+#define MyAppPublisher "Ronova"
+; Same as REPO_URL in notus/__init__.py
 #define MyAppURL "https://github.com/RonovaMain/Notus"
 #define MyAppExeName "Notus.exe"
 #define SourceDir "..\dist\Notus"

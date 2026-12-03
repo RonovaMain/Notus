@@ -52,6 +52,8 @@ class ChatStore:
             (self.dir / f"{chat_id}.json").unlink()
         except OSError:
             pass
+        from . import projects                      # private copies of attached project archives go with the chat
+        projects.drop_archives(chat_id)
 
 
 def export_markdown(chat: Chat, path: str, user_label: str = "You", bot_label: str = "Notus") -> None:
@@ -60,8 +62,12 @@ def export_markdown(chat: Chat, path: str, user_label: str = "You", bot_label: s
         who = user_label if m["role"] == "user" else bot_label
         lines.append("**%s:**" % who)
         lines.append("")
+        seen: set = set()
         for f in m.get("files") or []:
-            lines.append("*(attached: %s)*" % f.get("name", "file"))
+            label = f.get("group") or f.get("name", "file")        # all files of one archive count as one attachment
+            if label not in seen:
+                seen.add(label)
+                lines.append("*(attached: %s)*" % label)
         if m.get("images"):
             lines.append("*(%d image(s) attached)*" % len(m["images"]))
         lines.append(m.get("content", ""))

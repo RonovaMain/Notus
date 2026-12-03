@@ -42,6 +42,13 @@ header select{flex:1;min-width:0}
 .fr{display:inline-block;vertical-align:middle;text-align:center;margin:0 2px}.fr>span{display:block;padding:0 3px;line-height:1.25}.fr>.n{border-bottom:1px solid currentColor}
 .sq{border-top:1px solid currentColor;padding:0 2px;margin-left:1px}.lim{display:inline-flex;flex-direction:column;align-items:center;vertical-align:middle;line-height:1.15;font-size:.9em}.lim .big{font-size:1.4em}
 .mx{display:inline-table;border-collapse:collapse;vertical-align:middle}.mx td{border:0;padding:1px 8px}.mw{display:inline-flex;align-items:center;vertical-align:middle}.dl{font-size:2.2em;font-weight:200;line-height:1}
+.cb{border:1px solid var(--bd);border-radius:10px;margin:6px 0;background:var(--cb);overflow:hidden}
+.cb pre{margin:0;border-radius:0;padding:10px 12px;background:none}
+.ch{display:flex;justify-content:space-between;align-items:center;gap:8px;background:var(--s2);border-bottom:1px solid var(--bd);padding:1px 4px 1px 12px;font-size:.8em;color:var(--mu)}
+.ch>span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ch>span:last-child{flex:none}
+.ch button,.mf button{background:none;border:0;color:var(--mu);padding:6px 9px;border-radius:6px;font-size:inherit}
+.ch button:hover,.mf button:hover{background:var(--bd);color:var(--tx)}
+.mf{display:flex;align-items:center;gap:2px;margin-top:6px;font-size:.8em;color:var(--mu)}.mf small{flex:1;margin:0;display:block}
 .m details{color:var(--mu);font-size:.9em;margin-bottom:6px}.m small{color:var(--mu);display:block;margin-top:6px}
 .err{color:var(--dg)}.hint{margin:auto;color:var(--mu);text-align:center;max-width:420px}
 #down{display:none;position:absolute;right:14px;bottom:12px;width:40px;height:40px;border-radius:20px;padding:0;align-items:center;justify-content:center;box-shadow:0 2px 8px #0005;z-index:3}
@@ -82,7 +89,7 @@ header select{flex:1;min-width:0}
     <textarea id="in" rows="1"></textarea>
     <button class="pri" id="send"></button>
    </div>
-   <input type="file" id="file" multiple hidden accept="image/*,.txt,.md,.csv,.json,.xml,.yaml,.yml,.log,.py,.js,.ts,.java,.c,.cpp,.h,.cs,.go,.rs,.php,.sh,.sql,.html,.css">
+   <input type="file" id="file" multiple hidden>
   </div>
  </main>
  <section id="sheet">
@@ -105,13 +112,15 @@ const T={en:{new:"+ New chat",export:"Export chat",send:"Send",stop:"Stop",ph:"M
  logout:"Change access key",key:"Access key:",hint:"Pick a model above and start chatting.\nEverything runs on your own computer.",
  loading:"Loading the model… this can take a while on older hardware.",waiting:"Waiting for the model…",think:"Thinking",tok:"tok",
  novision:"This model cannot read images (vision is off for it in Notus).",empty:"No answer received. The model on the PC may have stopped — check Notus.",big:"File is too large (max 300 KB of text).",nomodels:"No models in the Notus library",
- err401:"Wrong or missing access key.",conn:"Cannot reach Notus. Is the computer on and sharing enabled?",loaded:"loaded",newchat:"New chat",del:"Delete this chat?"},
+ err401:"Wrong or missing access key.",conn:"Cannot reach Notus. Is the computer on and sharing enabled?",loaded:"loaded",newchat:"New chat",del:"Delete this chat?",
+ copy:"Copy",copied:"Copied ✓",saved:"Saved ✓",copyfail:"Copy failed",save:"Save",zip:"Save as ZIP",bin:"Not a text file (archives can be attached in the desktop app)"},
  ru:{new:"+ Новый чат",export:"Экспорт чата",send:"Отправить",stop:"Стоп",ph:"Сообщение…",settings:"Настройки",assistant:"Ассистент",none:"Без ассистента",
  thinking:"Размышления",auto:"Авто",on:"Вкл",off:"Выкл",temp:"Температура",topp:"Top-P",max:"Макс. новых токенов",sys:"Системный промпт",unload:"Выгрузить модель из памяти",
  logout:"Сменить ключ доступа",key:"Ключ доступа:",hint:"Выберите модель сверху и общайтесь.\nВсё работает на вашем компьютере.",
  loading:"Загрузка модели… на старом железе это может занять время.",waiting:"Ждём модель…",think:"Размышление",tok:"ток",
  novision:"Эта модель не читает картинки (зрение для неё выключено в Notus).",empty:"Ответ не получен. Возможно, модель на ПК остановилась — проверьте Notus.",big:"Файл слишком большой (макс. 300 КБ текста).",nomodels:"В библиотеке Notus нет моделей",
- err401:"Неверный или отсутствует ключ доступа.",conn:"Нет связи с Notus. Компьютер включён и раздача включена?",loaded:"загружена",newchat:"Новый чат",del:"Удалить этот чат?"}};
+ err401:"Неверный или отсутствует ключ доступа.",conn:"Нет связи с Notus. Компьютер включён и раздача включена?",loaded:"загружена",newchat:"Новый чат",del:"Удалить этот чат?",
+ copy:"Копировать",copied:"Скопировано ✓",saved:"Сохранено ✓",copyfail:"Не удалось скопировать",save:"Сохранить",zip:"Сохранить в ZIP",bin:"Это не текстовый файл (архивы можно прикрепить в приложении на ПК)"}};
 const lang=(navigator.language||"en").toLowerCase().startsWith("ru")?"ru":"en";
 const t=k=>(T[lang][k]??T.en[k]??k);
 const $=id=>document.getElementById(id);
@@ -210,6 +219,116 @@ function mconv(s,disp){
 }
 function mathHtml(src,disp){const b=mconv(src.trim(),disp);return disp?'<div class="dm">'+b+"</div>":'<span class="mj">'+b+"</span>"}
 
+/*CODE-BEGIN*/
+const CT=__CODETABLES__;
+const ALIAS={};for(const k in CT.LANGS){ALIAS[k]=k;for(const a of CT.LANGS[k][0])ALIAS[a]=k}
+const KNOWN=new Set(CT.KNOWN);
+const FOPEN=/^([ \t]*)(`{3,})[ \t]*([^`\n]*)$/,FCLOSE=/^[ \t]*(`{3,})[ \t]*$/;
+const PATHRE=/^(?:[\p{L}\p{N}_.@+-]+\/)*(?:[\p{L}\p{N}_@+-][\p{L}\p{N}_.@+-]*\.[A-Za-z0-9]{1,8}|\.[\p{L}\p{N}_.-]+)$/u;
+const COMMENT=/^\s*(?:#|\/\/|--|;|%|\/\*+|<!--|\*|rem\b)\s*(?:(?:file(?:name)?|path|name)\s*[:=]\s*)?(\S+?)\s*(?:\*\/|-->)?\s*$/i;
+const canon=l=>{l=(l||"").trim().toLowerCase();return ALIAS[l]||l};
+const extsFor=l=>(CT.LANGS[canon(l)]||[[],[]])[1];
+const extFor=l=>extsFor(l)[0]||"txt";
+function isPathlike(s){
+ s=(s||"").trim();
+ if(!s||s.length>200||/^(http|www\.)/i.test(s)||/^[\d.]+$/.test(s))return false;
+ if(KNOWN.has(s.split("/").pop().toLowerCase()))return true;
+ return PATHRE.test(s);
+}
+const extOf=n=>{const b=n.split("/").pop();return b.includes(".")?b.split(".").pop().toLowerCase():""};
+function extMatches(n,l){const e=extsFor(l);return !e.length||e.includes(extOf(n))||KNOWN.has(n.split("/").pop().toLowerCase())}
+function parseInfo(info){
+ info=(info||"").trim();if(!info)return["",""];
+ const first=info.split(/[\s:{,(=\[]/)[0],rest=info.slice(first.length);
+ let name="";
+ const m=/(?:title|file|filename|path|name)\s*[=:]\s*["']?([^"'\s}]+)/i.exec(info);
+ if(m&&isPathlike(m[1]))name=m[1];
+ if(!name){for(const tk of rest.split(/[\s:,\[\]{}()=]+/)){if(tk&&isPathlike(tk)){name=tk;break}}}
+ let lang=first;
+ if(!name&&isPathlike(first)&&first.includes(".")){name=first;lang=extOf(first)}
+ return[canon(lang),name];
+}
+function dedent(ln,n){let i=0;while(i<n&&i<ln.length&&(ln[i]===" "||ln[i]==="\t"))i++;return ln.slice(i)}
+function splitSegments(text){
+ const L=text.replace(/\r\n/g,"\n").split("\n"),segs=[],buf=[];let i=0;const n=L.length;
+ const flush=()=>{if(buf.join("").trim())segs.push({kind:"text",text:buf.join("\n")});buf.length=0};
+ while(i<n){
+  const m=FOPEN.exec(L[i]);
+  if(!m){buf.push(L[i]);i++;continue}
+  let before="";for(let k=buf.length-1;k>=0;k--){if(buf[k].trim()){before=buf[k];break}}
+  flush();
+  const indent=m[1].length,fence=m[2].length,info=m[3].trim(),lang=parseInfo(info)[0];
+  const nest=fence===3&&lang==="markdown";let depth=0,closed=false;const body=[];i++;
+  while(i<n){
+   const ln=L[i],c=FCLOSE.exec(ln);
+   if(c&&c[1].length>=fence){if(depth===0){closed=true;i++;break}depth--}
+   else if(nest){const o=FOPEN.exec(ln);if(o&&o[3].trim())depth++}
+   body.push(dedent(ln,indent));i++;
+  }
+  segs.push({kind:"code",text:body.join("\n"),lang,info,closed,before});
+ }
+ flush();return segs;
+}
+function safeArc(name){
+ const n=String(name||"").replace(/\\/g,"/").replace(/^[A-Za-z]:/,""),parts=[];
+ for(let p of n.split("/")){if(p===""||p==="."||p==="..")continue;p=p.replace(/[<>:"|?*\x00-\x1f]/g,"_").trim();if(p)parts.push(p)}
+ return parts.slice(0,12).join("/").slice(0,200);
+}
+function commentName(code){
+ for(const line of code.split("\n")){if(!line.trim())continue;const m=COMMENT.exec(line);return m&&isPathlike(m[1])?m[1]:""}
+ return"";
+}
+function beforeName(line,lang){
+ const s=(line||"").trim();if(!s||s.length>200)return"";
+ let t=s.replace(/^[#>\-*\d.)\s]+/,"").replace(/\*\*/g,"").replace(/__/g,"");
+ t=t.replace(/^(?:file(?:name)?|path|файл|имя файла|путь)\s*[:\-–—]?\s*/i,"");
+ t=t.trim().replace(/:+$/,"").trim().replace(/^[`'"]+|[`'"]+$/g,"").trim();
+ if(isPathlike(t)&&extMatches(t,lang))return t;
+ const c=[...s.matchAll(/`([^`\n]+)`/g)].map(x=>x[1].trim()).filter(isPathlike);
+ if(c.length===1&&extMatches(c[0],lang)&&!["bash","powershell","bat"].includes(lang))return c[0];
+ return"";
+}
+function guessName(g){
+ const pi=parseInfo(g.info),lang=pi[0];
+ const name=pi[1]||commentName(g.text)||beforeName(g.before,lang);
+ return name&&extMatches(name,lang)?safeArc(name):"";
+}
+function codeBlocks(text){return splitSegments(text).filter(g=>g.kind==="code").map(g=>({lang:g.lang,code:g.text,name:guessName(g)}))}
+function suggestName(b,i){return b.name?b.name.split("/").pop():"code"+(i<=1?"":"-"+i)+"."+extFor(b.lang)}
+function zipMembers(blocks){
+ const out=[],seen={};
+ for(const b of blocks){
+  if(!b.name)continue;let n=safeArc(b.name);if(!n)continue;
+  const k=n.toLowerCase();seen[k]=(seen[k]||0)+1;
+  if(seen[k]>1){const d=n.lastIndexOf(".");n=d>0?n.slice(0,d)+"_"+seen[k]+n.slice(d):n+"_"+seen[k]}
+  out.push([n,b.code]);
+ }
+ return out;
+}
+const CRCT=(()=>{const t=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0}return t})();
+function crc32(u){let c=0xFFFFFFFF;for(let i=0;i<u.length;i++)c=CRCT[(c^u[i])&255]^(c>>>8);return(c^0xFFFFFFFF)>>>0}
+function makeZip(files){
+ const enc=new TextEncoder(),parts=[],cen=[];let off=0;
+ const d=new Date(),dt=(((d.getFullYear()-1980)<<9)|((d.getMonth()+1)<<5)|d.getDate())&0xFFFF,tm=((d.getHours()<<11)|(d.getMinutes()<<5)|(d.getSeconds()>>1))&0xFFFF;
+ for(const [name,text] of files){
+  const nb=enc.encode(name),data=enc.encode(text.endsWith("\n")?text:text+"\n"),crc=crc32(data);
+  const lh=new DataView(new ArrayBuffer(30));
+  lh.setUint32(0,0x04034b50,true);lh.setUint16(4,20,true);lh.setUint16(6,0x0800,true);lh.setUint16(10,tm,true);lh.setUint16(12,dt,true);
+  lh.setUint32(14,crc,true);lh.setUint32(18,data.length,true);lh.setUint32(22,data.length,true);lh.setUint16(26,nb.length,true);
+  parts.push(new Uint8Array(lh.buffer),nb,data);
+  const ch=new DataView(new ArrayBuffer(46));
+  ch.setUint32(0,0x02014b50,true);ch.setUint16(4,20,true);ch.setUint16(6,20,true);ch.setUint16(8,0x0800,true);ch.setUint16(12,tm,true);ch.setUint16(14,dt,true);
+  ch.setUint32(16,crc,true);ch.setUint32(20,data.length,true);ch.setUint32(24,data.length,true);ch.setUint16(28,nb.length,true);ch.setUint32(42,off,true);
+  cen.push(new Uint8Array(ch.buffer),nb);
+  off+=30+nb.length+data.length;
+ }
+ let cs=0;for(const c of cen)cs+=c.length;
+ const end=new DataView(new ArrayBuffer(22));
+ end.setUint32(0,0x06054b50,true);end.setUint16(8,files.length,true);end.setUint16(10,files.length,true);end.setUint32(12,cs,true);end.setUint32(16,off,true);
+ return new Blob([...parts,...cen,new Uint8Array(end.buffer)],{type:"application/zip"});
+}
+/*CODE-END*/
+function ea(x){return esc(x).replace(/"/g,"&quot;")}
 function stash(st,k,v){st.push([k,v]);return"\u0001"+k+(st.length-1)+"\u0001"}
 function unstash(s,st){return s.replace(/\u0001([ID])(\d+)\u0001/g,(m,k,i)=>st[+i]?st[+i][1]:"")}
 function inl(s,st){
@@ -262,11 +381,14 @@ function block(text,st){
  return out.join("");
 }
 function md(src){
- const st=[];
- return String(src).split("```").map((p,i)=>{
-  if(i%2===1)return"<pre><code>"+esc(p.replace(/^[^\n]*\n/,"").replace(/\n$/,""))+"</code></pre>";
-  return block(p,st);
- }).join("");
+ const st=[],out=[];
+ for(const g of splitSegments(String(src))){
+  if(g.kind==="text"){out.push(block(g.text,st));continue}
+  const nm=guessName(g);
+  out.push('<div class="cb" data-l="'+ea(g.lang)+'" data-n="'+ea(nm)+'"><div class="ch"><span>'+esc((g.lang||"code")+(nm?"  ·  "+nm:""))+
+   '</span><span><button data-act="sv">'+t("save")+'</button><button data-act="cc">'+t("copy")+'</button></span></div><pre><code>'+esc(g.text)+"</code></pre></div>");
+ }
+ return out.join("");
 }
 
 function save(){LS.setItem("notus.chats",JSON.stringify(chats));LS.setItem("notus.cur",cur);LS.setItem("notus.prefs",JSON.stringify(prefs))}
@@ -297,7 +419,7 @@ function renderChats(){
 }
 function bubble(m){
  const d=document.createElement("div");d.className="m "+(m.role==="user"?"user":"bot");
- fillBubble(d,m);return d;
+ d._m=m;fillBubble(d,m);return d;
 }
 function fillBubble(d,m){
  let h="";
@@ -306,7 +428,11 @@ function fillBubble(d,m){
  if(m.reasoning)h+="<details><summary>"+t("think")+"</summary>"+esc(m.reasoning).replace(/\n/g,"<br>")+"</details>";
  if(m.error)h+='<p class="err">'+esc(m.error)+"</p>";
  h+=m.role==="user"?"<p>"+esc(m.content||"").replace(/\n/g,"<br>")+"</p>":md(m.content||"");
- if(m.stats)h+="<small>"+esc(m.stats)+"</small>";
+ if(m.role!=="user"&&!m.live&&(m.content||m.stats)){
+  const nz=zipMembers(codeBlocks(m.content||"")).length;
+  h+='<div class="mf"><small>'+esc(m.stats||"")+"</small>"+(nz>=2?'<button data-act="zp">'+t("zip")+" ("+nz+")</button>":"")+
+   (m.content?'<button data-act="ca">'+t("copy")+"</button>":"")+"</div>";
+ }
  d.innerHTML=h;
 }
 function renderLog(){
@@ -356,7 +482,9 @@ async function onFiles(files){
    try{pending.push({image:await resizeImage(f),name:f.name})}catch(e){}
   }else{
    if(f.size>300*1024){toast(t("big"));continue}
-   pending.push({name:f.name,text:await f.text()});
+   const tx=await f.text();
+   if(tx.slice(0,4000).includes("\u0000")){toast(t("bin")+": "+f.name);continue}
+   pending.push({name:f.name,text:tx});
   }
  }
  renderAtt();
@@ -367,7 +495,7 @@ function buildMessages(c,system){
  let lastUser=-1;c.messages.forEach((m,i)=>{if(m.role==="user")lastUser=i});
  c.messages.forEach((m,i)=>{
   if(m.error)return;
-  let text=(m.files||[]).map(f=>"[Attached file: "+f.name+"]\n```\n"+f.text+"\n```").concat([m.content||""]).filter(Boolean).join("\n\n");
+  let text=(m.files||[]).map(f=>{let fc="```";while(f.text.includes(fc))fc+="`";return"[Attached file: "+f.name+"]\n"+fc+"\n"+f.text+"\n"+fc}).concat([m.content||""]).filter(Boolean).join("\n\n");
   if(m.role==="user"&&(m.images||[]).length){
    if(i===lastUser){out.push({role:"user",content:[{type:"text",text:text||"Describe the image."}].concat(m.images.map(u=>({type:"image_url",image_url:{url:u}})))});return}
    text+="\n[image attached here]";
@@ -390,7 +518,7 @@ async function send(){
  const think=a&&a.think&&a.think!=="inherit"?a.think:prefs.think;
  const body={model:prefs.model,messages:buildMessages(c,system),stream:true,temperature:temp,top_p:prefs.top_p,max_tokens:prefs.max};
  if(think==="on"||think==="off")body.chat_template_kwargs={enable_thinking:think==="on"};
- const bm={role:"assistant",content:"",reasoning:""};
+ const bm={role:"assistant",content:"",reasoning:"",live:true};
  const log=$("log");const bd=bubble(bm);bd.innerHTML="<p>"+t(info.loaded===prefs.model?"waiting":"loading")+"</p>";log.appendChild(bd);toBottom(false);
  busy=true;$("send").textContent=t("stop");ctrl=new AbortController();
  const t0=Date.now();let n=0,frame=0;
@@ -418,6 +546,7 @@ async function send(){
  }catch(e){if(e.name!=="AbortError")bm.error=e.message}
  finally{
   if(frame)cancelAnimationFrame(frame);
+  delete bm.live;
   const th=bm.content.match(/<think>([\s\S]*?)(<\/think>|$)/);
   if(th){bm.reasoning=(bm.reasoning?bm.reasoning+"\n":"")+th[1].trim();bm.content=bm.content.replace(/<think>[\s\S]*?(<\/think>|$)/,"").trim()}
   const secs=(Date.now()-t0)/1000;if(n)bm.stats=(n/Math.max(secs,0.1)).toFixed(1)+" "+t("tok")+"/s · "+n+" "+t("tok");
@@ -439,6 +568,33 @@ async function switchModel(name){
  d.remove();refresh();
 }
 
+async function copyText(s){
+ try{if(navigator.clipboard&&window.isSecureContext){await navigator.clipboard.writeText(s);return true}}catch(e){}
+ const ta=document.createElement("textarea");ta.value=s;ta.setAttribute("readonly","");
+ ta.style.cssText="position:fixed;top:0;left:0;width:1px;height:1px;opacity:0";
+ document.body.appendChild(ta);ta.focus();ta.select();ta.setSelectionRange(0,s.length);
+ let ok=false;try{ok=document.execCommand("copy")}catch(e){}
+ ta.remove();return ok;
+}
+function flash(b,txt){const o=b.textContent;b.textContent=txt;setTimeout(()=>{if(b.isConnected)b.textContent=o},1500)}
+function download(name,data,type){
+ const b=data instanceof Blob?data:new Blob([data],{type:type||"text/plain"});
+ const a=document.createElement("a");a.href=URL.createObjectURL(b);a.download=name;document.body.appendChild(a);a.click();
+ setTimeout(()=>{a.remove();URL.revokeObjectURL(a.href)},1500);
+}
+async function onLogClick(e){
+ const b=e.target.closest("button[data-act]");if(!b)return;
+ const act=b.dataset.act,msg=b.closest(".m"),m=msg&&msg._m;
+ if(act==="cc"||act==="sv"){
+  const cb=b.closest(".cb"),code=cb.querySelector("code").textContent;
+  if(act==="cc")flash(b,t((await copyText(code))?"copied":"copyfail"));
+  else{const i=[...msg.querySelectorAll(".cb")].indexOf(cb)+1;download(suggestName({name:cb.dataset.n,lang:cb.dataset.l},i),code.endsWith("\n")?code:code+"\n");flash(b,t("saved"))}
+ }else if(act==="ca"&&m){
+  flash(b,t((await copyText(m.content||""))?"copied":"copyfail"));
+ }else if(act==="zp"&&m){
+  const mem=zipMembers(codeBlocks(m.content||""));if(mem.length)download("notus-files.zip",makeZip(mem));
+ }
+}
 function autosize(){const e=$("in");e.style.height="auto";e.style.height=Math.min(e.scrollHeight,160)+"px"}
 function openDrawer(){$("drawer").classList.add("open");$("scrim").classList.add("on")}
 function closeDrawer(){$("drawer").classList.remove("open");$("scrim").classList.remove("on")}
@@ -480,6 +636,7 @@ function initUI(){
  lg.addEventListener("touchmove",e=>{const y=e.touches[0].clientY;if(y>ty+2){stick=false;$("down").style.display="flex"}ty=y},{passive:true});
  document.addEventListener("keydown",e=>{if(["PageUp","ArrowUp","Home"].includes(e.key)&&document.activeElement!==$("in")){stick=false}});
  $("down").onclick=()=>toBottom(true);
+ lg.addEventListener("click",onLogClick);
  chat();renderChats();renderLog();refresh();setInterval(()=>{if(!busy)refresh()},15000);
 }
 initUI();
@@ -496,4 +653,8 @@ _TABLES = {
     "ACCENTS": _mt.ACCENTS, "BLACKBOARD": _mt.BLACKBOARD, "SKIP": sorted(_mt.SKIP), "ESCAPES": _mt.ESCAPES,
     "VULGAR": {"%s/%s" % k: v for k, v in _mt.VULGAR.items()}, "MATRIX": {k: list(v) for k, v in _mt.MATRIX.items()},
 }
-HTML = TEMPLATE.replace("__MATHTABLES__", _json.dumps(_TABLES, ensure_ascii=False))
+from . import codefiles as _cf
+
+_CODE = {"LANGS": {k: [list(a), list(e)] for k, (a, e) in _cf._LANGS.items()}, "KNOWN": sorted(_cf.KNOWN_NAMES)}
+HTML = (TEMPLATE.replace("__MATHTABLES__", _json.dumps(_TABLES, ensure_ascii=False))
+        .replace("__CODETABLES__", _json.dumps(_CODE, ensure_ascii=False)))

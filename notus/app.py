@@ -55,7 +55,7 @@ def main(argv=None) -> int:
     app = QApplication(argv)
     app.setApplicationName(APP_NAME)
     app.setApplicationVersion(__version__)
-    app.setOrganizationName("RonovaDev")
+    app.setOrganizationName("Ronova")
     icon = paths.asset("icon.png")
     if icon.exists():
         app.setWindowIcon(QIcon(str(icon)))

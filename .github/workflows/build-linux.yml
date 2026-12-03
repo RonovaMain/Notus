@@ -62,6 +62,8 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt "pyinstaller>=6.6"
           python tests/smoke_mock.py
+          python tests/test_projects.py
+          python tests/test_codeblocks.py
 
       - name: Build app with PyInstaller
         run: pyinstaller notus.spec --noconfirm --clean

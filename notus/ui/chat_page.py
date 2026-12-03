@@ -6,19 +6,25 @@ import time
 
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QImage, QKeySequence, QShortcut
-from PyQt6.QtWidgets import (QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton,
-                             QScrollArea, QSpinBox, QVBoxLayout, QWidget)
+from PyQt6.QtWidgets import (QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel, QPlainTextEdit,
+                             QPushButton, QScrollArea, QSpinBox, QVBoxLayout, QWidget)
 
 from .. import assistants as assistants_mod
+from .. import projects
 from ..attachments import AttachmentError, image_to_data_url, kind_of, qimage_to_data_url, read_document
 from ..client import ChatWorker, approx_tokens, fit_messages, message_text, split_think
 from ..config import image_cap, image_side, vision_active
 from ..hardware import pick_device
 from ..i18n import tr
+from .project_dialog import ProjectDialog
 from .widgets import ChatView, SliderSpin
 
 FILE_FILTER = ("Files (*.png *.jpg *.jpeg *.bmp *.gif *.webp *.pdf *.docx *.txt *.md *.csv *.json *.xml *.yaml *.yml "
-               "*.log *.py *.js *.ts *.java *.c *.cpp *.h *.cs *.go *.rs *.php *.sh *.sql *.html *.css);;All files (*)")
+               "*.log *.py *.js *.ts *.tsx *.vue *.java *.kt *.kts *.gradle *.c *.cpp *.h *.cs *.go *.rs *.php *.swift "
+               "*.dart *.lua *.sh *.bat *.ps1 *.sql *.html *.css *.toml *.ini *.zip *.tar *.tar.gz *.tgz *.tar.bz2 "
+               "*.tar.xz);;All files (*)")
+# what the app says on behalf of the user after it has read the files the model asked for
+AUTO_REPLY = "Here are the files you asked for. Continue."
 
 
 class _InputEdit(QPlainTextEdit):
@@ -69,6 +75,9 @@ class ChatPage(QWidget):
         self._ctx_used = 0
         self.pending_files: list[dict] = []
         self.pending_images: list[str] = []
+        self.pending_projects: list[dict] = []     # attached archives / folders (see projects.py)
+        self._auto_round = 0                        # automatic "here are the files you asked for" rounds so far
+        self._last_open: tuple = ()
         self.last_activity = time.time()
         self._flush_timer = QTimer(self)
         self._flush_timer.setInterval(50)
@@ -142,7 +151,7 @@ class ChatPage(QWidget):
         row = QHBoxLayout()
         row.setSpacing(10)
         self.btn_attach = QPushButton("📎")
-        self.btn_attach.setToolTip(tr("Attach images or documents (you can also paste or drag them in)"))
+        self.btn_attach.setToolTip(tr("Attach images, documents, code or a project archive (you can also paste or drag them in)"))
         self.btn_attach.clicked.connect(self.pick_files)
         self.input = _InputEdit()
         self.input.setPlaceholderText(tr("Message Notus…  (Enter — send, Shift+Enter — new line)"))
@@ -248,7 +257,7 @@ class ChatPage(QWidget):
         self.think_combo.setVisible(s.mod_thinking)
         self.btn_attach.setVisible(s.mod_files)
         if not s.mod_files:
-            self.pending_files, self.pending_images = [], []
+            self.pending_files, self.pending_images, self.pending_projects = [], [], []
             self._refresh_chips()
         self._refresh_think_combo()
 
@@ -395,10 +404,16 @@ class ChatPage(QWidget):
             return
         problems = []
         for f in files:
-            name = os.path.basename(f)
+            name = os.path.basename(f.rstrip("/\\")) or f
             kind = kind_of(f)
             try:
-                if kind == "image":
+                if kind in ("archive", "dir"):
+                    msg = self._attach_project(f)
+                    if msg:
+                        problems.append(msg)
+                elif kind == "bad-archive":
+                    problems.append("%s: %s" % (name, tr("this archive type is not supported, use .zip or .tar.gz")))
+                elif kind == "image":
                     if not self._vision_ok():
                         problems.append("%s: %s" % (name, tr("images are off: enable vision for this model in “Models” (and in Settings → Modules)")))
                         continue
@@ -415,6 +430,48 @@ class ChatPage(QWidget):
         self._refresh_chips()
         if problems:
             self.lbl_info.setText("⚠ " + " · ".join(problems))
+
+    def _tree_chars(self) -> int:
+        """How much of the context the file tree of a project may take (about a quarter)."""
+        e = self.current_entry()
+        return max(1500, int((e.load.n_ctx if e else 4096) * 3 * 0.25))
+
+    def _ask_project(self, name: str, lst):
+        """Let the user choose: tree or whole archive, and which files to send right away. None = cancelled."""
+        e = self.current_entry()
+        dlg = ProjectDialog(name, lst, self._max_file_chars(), e.load.n_ctx if e else 4096, self.ctx.colors, self)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return None
+        return dlg.mode(), dlg.selected_paths()
+
+    def _attach_project(self, path: str) -> str:
+        """Attach an archive or folder as a file tree / as text. Returns a warning to show ('' = fine)."""
+        name = os.path.basename(path.rstrip("/\\")) or path
+        try:
+            src = projects.open_source(path)
+        except projects.ProjectError as e:
+            return "%s: %s" % (name, e)
+        try:
+            lst = src.listing()
+            if not lst.entries:
+                return "%s: %s" % (name, tr("no files found"))
+            choice = self._ask_project(name, lst)
+            if choice is None:
+                return ""
+            mode, picked = choice
+            item = projects.build_attachment(src, lst, name, mode, picked, self._max_file_chars(), self._tree_chars())
+        except projects.ProjectError as e:
+            return "%s: %s" % (name, e)
+        finally:
+            src.close()
+        if item["mode"] == "tree":
+            item["ref"] = {"name": name, "mode": "tree",
+                           "stored": projects.store_archive(self.chat.id if self.chat else "", path)}
+        self.pending_projects.append(item)
+        self._refresh_chips()
+        if item.get("cut"):
+            return "%s: %s" % (name, tr("%d files did not fit into the context and were cut off") % item["cut"])
+        return ""
 
     def attach_qimage(self, img) -> None:
         if not self.ctx.store.s.mod_files:
@@ -438,12 +495,16 @@ class ChatPage(QWidget):
             b.clicked.connect(remove)
             self.chips_lay.addWidget(b)
 
+        for i, p in enumerate(self.pending_projects):
+            extra = len(p["files"]) - 1
+            label = tr("tree") + ((" + %d" % extra) if extra > 0 else "") if p["mode"] == "tree" else tr("whole archive")
+            chip("\U0001F5C2 %s · %s" % (p["name"], label), lambda _=False, i=i: self._drop(self.pending_projects, i))
         for i, f in enumerate(self.pending_files):
             chip("📎 " + f["name"], lambda _=False, i=i: self._drop(self.pending_files, i))
         for i in range(len(self.pending_images)):
             chip("🖼 " + tr("image") + " %d" % (i + 1), lambda _=False, i=i: self._drop(self.pending_images, i))
         self.chips_lay.addStretch(1)
-        self.chips.setVisible(bool(self.pending_files or self.pending_images))
+        self.chips.setVisible(bool(self.pending_files or self.pending_images or self.pending_projects))
 
     def _drop(self, lst: list, i: int) -> None:
         del lst[i]
@@ -458,12 +519,20 @@ class ChatPage(QWidget):
         for m in chat.messages:
             b = self.view.add_bubble(m["role"])
             b.set_attachments(m.get("files"), m.get("images"))
-            b.set_content(m["content"], m.get("reasoning", ""), show)
+            b.set_content(self._shown(m), m.get("reasoning", ""), show)
             if m.get("stats"):
                 b.set_meta(m["stats"])
         self.view.set_hint(self._hint())
         self._ctx_used = 0
         self._update_ctx()
+
+    @staticmethod
+    def _shown(m: dict) -> str:
+        """Text of a message as displayed. The automatic 'files you asked for' reply is translated for the reader."""
+        c = m.get("content", "")
+        if m.get("auto") and c.startswith(AUTO_REPLY):
+            return "⚙ " + tr(AUTO_REPLY) + c[len(AUTO_REPLY):]
+        return c
 
     def _save_chat(self) -> None:
         self.ctx.chats.save(self.chat)
@@ -483,7 +552,7 @@ class ChatPage(QWidget):
             self.stop_generation()
             return
         text = self.input.toPlainText().strip()
-        if (not text and not self.pending_files and not self.pending_images) or self.chat is None:
+        if (not text and not self.pending_files and not self.pending_images and not self.pending_projects) or self.chat is None:
             return
         entry = self.current_entry()
         if not entry:
@@ -491,12 +560,20 @@ class ChatPage(QWidget):
             return
         self.input.clear()
         self.last_activity = time.time()
+        self._auto_round, self._last_open = 0, ()
         msg = {"role": "user", "content": text}
-        if self.pending_files:
-            msg["files"] = self.pending_files
+        files = list(self.pending_files)
+        for p in self.pending_projects:
+            files += p["files"]
+            if p.get("ref"):
+                msg.setdefault("archives", []).append(p["ref"])
+            if p.get("pin"):
+                msg["pin"] = True            # the file tree always stays in the prompt, even when old messages are dropped
+        if files:
+            msg["files"] = files
         if self.pending_images:
             msg["images"] = self.pending_images
-        self.pending_files, self.pending_images = [], []
+        self.pending_files, self.pending_images, self.pending_projects = [], [], []
         self._refresh_chips()
         self.chat.messages.append(msg)
         if len(self.chat.messages) == 1:
@@ -528,6 +605,7 @@ class ChatPage(QWidget):
                             image_cap(entry.load, srv._vram))
         self._buf, self._rbuf, self._failed = "", "", False
         self._bubble = self.view.add_bubble("assistant")
+        self._bubble.set_streaming(True)
         self._bubble.set_content("")
         w = ChatWorker(srv.port, msgs, gen, think, self)
         w.token.connect(self._on_token)
@@ -567,8 +645,38 @@ class ChatPage(QWidget):
                 hint = "\n" + tr("Tip: increase the context size in Models, or start a new chat.")
             self._bubble.set_error(msg + hint)
 
+    def _archive_refs(self) -> list:
+        refs: list = []
+        for m in reversed(self.chat.messages if self.chat else []):
+            refs += m.get("archives") or []
+        return refs
+
+    def _queue_requested_files(self, text: str) -> bool:
+        """The model asked for files of an attached archive ([[open: path]]): read them and answer automatically."""
+        if self.chat is None or self._auto_round >= projects.MAX_AUTO_ROUNDS:
+            return False
+        reqs, refs = projects.parse_open_requests(text), self._archive_refs()
+        if not reqs or not refs or tuple(reqs) == self._last_open:     # same request twice = the model is stuck
+            return False
+        self._last_open = tuple(reqs)
+        files, notes = projects.read_requested(refs, reqs, max(1500, self._max_file_chars() // 2))
+        if not files and not notes:
+            return False
+        msg = {"role": "user", "content": AUTO_REPLY + ("\n" + "\n".join(notes) if notes else ""), "files": files,
+               "auto": True}
+        self.chat.messages.append(msg)
+        b = self.view.add_bubble("user")
+        b.set_attachments(files, None)
+        b.set_content(self._shown(msg))
+        self._auto_round += 1
+        self._save_chat()
+        return True
+
     def _on_done(self, stats: dict) -> None:
         self._flush_timer.stop()
+        auto = False
+        if self._bubble is not None:
+            self._bubble.set_streaming(False)
         if self._bubble is not None and not self._failed:
             text, reasoning = self._split()
             self._bubble.set_content(text, reasoning, self.ctx.store.s.show_thinking)
@@ -587,6 +695,8 @@ class ChatPage(QWidget):
                     msg["stats"] = meta
                 self.chat.messages.append(msg)
                 self._save_chat()
+                if text and not stats.get("stopped"):
+                    auto = self._queue_requested_files(text)
             used = stats.get("prompt_n", 0) + stats.get("cache_n", 0) + stats.get("tokens", 0)
             self._ctx_used = used if used else 0
         if self.worker is not None:
@@ -597,6 +707,8 @@ class ChatPage(QWidget):
         self.btn_regen.setEnabled(True)
         self.last_activity = time.time()
         self._update_ctx()
+        if auto:
+            QTimer.singleShot(0, self._generate)
 
     def stop_generation(self) -> None:
         self._pending = False
@@ -606,6 +718,7 @@ class ChatPage(QWidget):
     def on_regen(self) -> None:
         if self.worker is not None or self.chat is None or not self.chat.messages:
             return
+        self._auto_round, self._last_open = 0, ()
         if self.chat.messages[-1]["role"] == "assistant":
             self.chat.messages.pop()
             self.view.remove_last()

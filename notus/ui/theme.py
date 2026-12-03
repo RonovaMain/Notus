@@ -54,6 +54,11 @@ QPushButton#Nav { text-align: left; padding: 9px 14px; border: none; background:
 QPushButton#Nav:hover { background: $surface2; }
 QPushButton#Nav:checked { background: $surface2; color: $accent; font-weight: 600; }
 QPushButton#Chip { padding: 4px 10px; border-radius: 12px; }
+QFrame#CodeBlock { background: $code_bg; border: 1px solid $border; border-radius: 10px; }
+QFrame#CodeHead { background: $surface2; border: none; border-bottom: 1px solid $border; border-top-left-radius: 9px; border-top-right-radius: 9px; }
+QFrame#CodeBlock QLabel { background: transparent; }
+QPushButton#CodeBtn { background: transparent; border: none; color: $muted; padding: 3px 9px; border-radius: 6px; font-size: ${fs_small}pt; }
+QPushButton#CodeBtn:hover { background: $border; color: $text; }
 QPushButton:checked { border-color: $accent; }
 QLineEdit, QPlainTextEdit, QTextEdit, QSpinBox, QDoubleSpinBox, QComboBox {
     background: $surface2; border: 1px solid $border; border-radius: 8px; padding: 5px 8px;

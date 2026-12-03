@@ -1,0 +1,13 @@
+[
+ "Hello\n```python\nprint(1)\n```\nbye",
+ "Создайте файл `main.py`:\n```python\nprint(1)\n```\n**app/build.gradle.kts**\n```kotlin\nplugins {}\n```",
+ "```markdown\n# Title\n```bash\nnpm i\n```\ntext\n```\nafter",
+ "1. step:\n    ```bash\n    ls -la\n    ```\n2. next",
+ "```python title=\"src/app.py\"\nx=1\n```\n```main.py\nx\n```\n```js\n// utils/helper.js\nlet a\n```",
+ "Run `os.path`:\n```bash\nls\n```",
+ "````md\n```py\nx\n```\n````\nok",
+ "stream ```\nunclosed start\n```python\nprint(\n",
+ "**a.py**\n```python\n1\n```\n**a.py**\n```python\n2\n```\n```bash\nls\n```",
+ "File: Dockerfile\n```dockerfile\nFROM x\n```\n### .gitignore\n```\n*.pyc\n```\n`Файл.txt`:\n```text\nпривет\n```",
+ "```kotlin:app/src/Main.kt\nfun main(){}\n```\n```python main.py\npass\n```\n```c++\nint x;\n```\n<!-- index.html -->\n```html\n<!-- index.html -->\n<p>x</p>\n```"
+]

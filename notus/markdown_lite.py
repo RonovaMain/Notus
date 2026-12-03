@@ -4,9 +4,9 @@ from __future__ import annotations
 import html
 import re
 
+from .codefiles import split_segments
 from .mathtext import render_math
 
-_FENCE = re.compile(r"```([^\n`]*)\n(.*?)(?:```|\Z)", re.S)
 _DISPLAY = re.compile(r"\$\$(.+?)\$\$|\\\[(.+?)\\\]", re.S)
 _INLINE_MATH = re.compile(r"\\\((.+?)\\\)|(?<![\\$\w])\$(?![\s$])([^$\n]+?)(?<![\s\\])\$(?![\d$])")
 _TABLE_SEP = re.compile(r"^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$")
@@ -14,15 +14,23 @@ _STASH = re.compile("\x01([ID])(\\d+)\x01")
 
 
 def render(text: str, c: dict) -> str:
+    """Whole answer (prose and code blocks) as one HTML string."""
     store: dict = {}
     out: list[str] = []
-    pos = 0
-    for m in _FENCE.finditer(text):
-        out.append(_blocks(text[pos:m.start()], c, store))
-        out.append(_code(m.group(1).strip(), m.group(2), c))
-        pos = m.end()
-    out.append(_blocks(text[pos:], c, store))
+    for seg in split_segments(text):
+        out.append(_blocks(seg.text, c, store) if seg.kind == "text" else _code(seg.lang, seg.text, c))
     return "".join(out)
+
+
+def render_text(text: str, c: dict) -> str:
+    """Prose only (no fenced code): code blocks are separate widgets in the chat bubble."""
+    return _blocks(text, c, {})
+
+
+def render_code(code: str, c: dict) -> str:
+    """Body of a code block (monospace, wrapped, keeps the indentation) for the chat bubble's code widget."""
+    return '<pre style="margin:0; white-space:pre-wrap; color:%s; font-family:monospace;">%s</pre>' % (
+        c["code_fg"], html.escape(code.rstrip("\n")))
 
 
 def _code(lang: str, code: str, c: dict) -> str:

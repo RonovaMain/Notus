@@ -1,63 +1,74 @@
-<p align="center">
-  <img src="assets/icon-512.png" width="120" alt="Notus">
-</p>
+<div align="center">
+
+<img src="assets/icon-512.png" alt="Notus Logo" width="120" height="120">
 
 # Notus
 
-**Приватный офлайн-чат для языковых моделей GGUF — создан специально для старого железа.**
+**Private offline chat for GGUF language models — built for old hardware**
 
-Работает на процессорах **без поддержки AVX2** (AMD FX, Sandy/Ivy Bridge…) и на **видеокартах различных производителей** (NVIDIA, AMD, Intel), на которых Ollama и LM Studio отказываются даже запускаться благодаря переходу на универсальный бэкенд Vulkan.
+*Version 0.4.6 • Author: [Ronova](https://github.com/RonovaMain)*
 
-Notus представляет собой графический интерфейс на PyQt6 для `llama-server` из проекта [llama.cpp](https://github.com). Встроенные сборки компилируются через CI с поддержкой **Vulkan** и инструкций процессора **только уровня AVX1** (для Windows и Linux).
+[English](README.md) • [Русский](README_RU.md)
 
-## Возможности
+</div>
 
-- **Любые модели GGUF:** Добавляйте файлы через поиск, сканируйте папки или просто перетаскивайте их мышкой (Drag & Drop). Сами файлы моделей остаются там, где они лежат.
-- **Переключение в один клик:** Быстрая смена моделей и функция **выгрузки** из памяти для мгновенного освобождения RAM и VRAM (а также настраиваемая автовыгрузка при простое).
-- **Помодельные настройки:** Контекст, максимальное число новых токенов, параметры генерации (temperature, top-p, top-k, min-p, repeat penalty), seed, системный промпт, количество слоёв на GPU, потоки, размер батчей, Flash Attention, тип KV-кэша, mmap / mlock, шаблоны чата и дополнительные аргументы для llama-server.
-- **Планировщик памяти:** Наглядные индикаторы VRAM / RAM и *автоматический расчет слоёв для GPU*. Программа переносит на видеокарту ровно столько слоёв, сколько помещается в свободную VRAM, оставляя остальное в оперативной памяти. Благодаря `mmap` операционная система сама подкачивает невлезающие данные с SSD. Если при загрузке в Vulkan закончится память, Notus автоматически снизит число слоёв и повторит попытку.
-- **Пресеты:** Сбалансированный · Мало VRAM (4 ГБ) · Только CPU · Максимум GPU · Большая модель (стриминг с SSD).
-- **Потоковый чат:** Поддержка разметки Markdown, история переписки, остановка и регенерация ответов, вывод скорости генерации (токенов в секунду).
-- **Интерфейс:** Тёмная и светлая темы, выбор акцентных цветов, локализация на английский и русский языки.
-- **Полная приватность:** Никакой телеметрии. Серверная часть слушает исключительно адрес `127.0.0.1`.
+---
 
-## Скачать (Downloads)
+**Notus** is a graphical interface (PyQt6) for `llama-server` from [llama.cpp](https://github.com/ggml-org/llama.cpp). It runs on CPUs **without AVX2** (AMD FX, Sandy/Ivy Bridge…) and on GPUs from any vendor (NVIDIA, AMD, Intel) through the universal **Vulkan** backend, where Ollama and LM Studio refuse to start. Nothing leaves your computer: no telemetry, the server listens on `127.0.0.1` only.
 
-При каждом пуше в ветку `main` система GitHub Actions автоматически собирает инсталляторы и прикрепляет их к релизу формата `v<версия>`:
+---
 
-| ОС | Файл | Примечания |
+## Key features
+
+- **Any GGUF model** — add files, scan folders or drag & drop. Model files stay where they are.
+- **One-click switching and unloading** to free RAM / VRAM, plus configurable auto-unload when idle.
+- **Per-model settings** — context, max tokens, sampling (temperature, top-p, top-k, min-p, repeat penalty), seed, system prompt, GPU layers, threads, batches, Flash Attention, KV-cache type, mmap / mlock, chat template, extra `llama-server` arguments.
+- **Memory planner** — VRAM / RAM bars and automatic GPU-layer calculation; if Vulkan runs out of memory Notus lowers the layers and retries.
+- **Streaming chat** with Markdown, LaTeX math, stop / regenerate and tokens-per-second.
+- **Code-friendly answers**
+  - *Copy* at the top of every code block and *Copy* under the whole answer (code included).
+  - *Save* a block as a file — the file name is detected from the answer (`**app/Main.kt**`, `` ```python title="x.py" ``, a first-line comment…).
+  - *Save as ZIP* packs all named code blocks of an answer into one archive.
+- **Project archives as a file tree** — attach a `.zip`, `.tar.gz` or a folder. Choose:
+  - **File tree** — the model sees only the structure (cheap on small contexts) and asks for what it needs with `[[open: path/to/file]]`; Notus reads those files straight from the archive and sends them back automatically (nothing is extracted to disk). The tree stays in the prompt even when old messages are dropped.
+  - **Whole archive as text** — for small projects.
+  - `.git`, `node_modules`, build output and binaries are hidden automatically.
+- **Attachments** — images (vision models), PDF, DOCX and any text / code file (UTF-8, UTF-16, Windows-1251).
+- **Assistants**, thinking on/off, **vision** — optional modules that cost nothing when disabled.
+- **Sharing** — OpenAI-compatible API plus a mobile web chat for your phone or laptop (copy / save / ZIP buttons included).
+- **Themes** (dark / light, accent colours) and English / Russian UI.
+
+## Downloads
+
+Every push to `main` builds installers with GitHub Actions and attaches them to the release `v<version>`:
+
+| OS | File | Notes |
 |---|---|---|
-| **Windows 10/11 x64** | `Notus-Setup-<ver>.exe` | Локальный установщик для пользователя. Создаёт ярлыки на Рабочем столе и в меню «Пуск». Компоненты Vulkan runtime и Visual C++ уже встроены в папку приложения. |
-| **Linux x86_64** | `Notus-<ver>-linux-x86_64.run` | Самораспаковывающийся архив. Запуск: `chmod +x *.run && ./Notus-*.run --run`. |
-| **Linux x86_64** | `Notus-<ver>-linux-x86_64.tar.gz` | Портативная версия. Все настройки хранятся внутри папки благодаря файлу `portable.flag`. |
+| **Windows 10/11 x64** | `Notus-Setup-<ver>.exe` | Per-user installer, Desktop and Start-menu shortcuts. Vulkan runtime and Visual C++ are bundled. |
+| **Linux x86_64** | `Notus-<ver>-linux-x86_64.run` | Self-extracting: `chmod +x *.run && ./Notus-*.run --run` |
+| **Linux x86_64** | `Notus-<ver>-linux-x86_64.tar.gz` | Portable, all settings stay in the folder (`portable.flag`). |
 
-### Важные примечания
+Linux builds need glibc ≥ 2.35 and X11/Wayland and run on the CPU only. GPU support needs a Vulkan-capable card and current drivers; without them Notus falls back to the CPU.
 
-- **Для Linux-сборок** необходима glibc ≥ 2.35 (Ubuntu 22.04+, Debian 12+, Fedora 36+…) и графическое окружение X11/Wayland. Версия под Linux работает только на CPU.
-- **Для работы GPU** необходима видеокарта с поддержкой Vulkan и свежие графические драйверы (NVIDIA, AMD или Intel). Если подходящие драйверы или видеокарта не обнаружены, Notus автоматически переключится на процессор.
-
-## Запуск из исходного кода
-
-Чтобы запустить проект локально, выполните в терминале следующие команды:
+## Run from source
 
 ```bash
-# Создание и активация виртуального окружения
 python -m venv .venv
-source .venv/bin/activate
-# Для Windows: .venv\Scripts\activate
-
-# Установка зависимостей
+source .venv/bin/activate      # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
-
-# Скопируйте файлы llama-server(.exe) с поддержкой Vulkan и необходимые DLL в папку ./backend
-# Либо укажите путь через переменную окружения: NOTUS_BACKEND=/путь/к/папке
-
-# Запуск приложения
+# put llama-server(.exe) with Vulkan support and its DLLs into ./backend
+# or set NOTUS_BACKEND=/path/to/folder
 python run_notus.py
 ```
 
-## Лицензия
+Tests (no Qt and no display needed): `python tests/smoke_mock.py`, `python tests/test_projects.py`, `python tests/test_codeblocks.py`.
 
-Проект распространяется под лицензией **GPL-3.0** (так как библиотека PyQt6 использует GPL-3.0). Компонент `llama.cpp` распространяется под лицензией **MIT**.
+## Support
 
-Разработчик: **RonovaMain** — [Профиль GitHub](https://github.com)
+You can support my projects on **[Boosty](https://boosty.to/ronovamain/donate)**.
+
+## License
+
+**GPL-3.0** (PyQt6 is GPL-3.0). `llama.cpp` is MIT.
+
+Developer: **Ronova** — [GitHub](https://github.com/RonovaMain)

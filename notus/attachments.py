@@ -8,13 +8,29 @@ from pathlib import Path
 from xml.etree import ElementTree
 
 TEXT_EXT = {
-    ".txt", ".md", ".markdown", ".rst", ".csv", ".tsv", ".json", ".jsonl", ".xml", ".yaml", ".yml", ".toml", ".ini",
-    ".cfg", ".conf", ".log", ".py", ".js", ".ts", ".tsx", ".jsx", ".java", ".kt", ".c", ".h", ".cpp", ".hpp", ".cs",
-    ".go", ".rs", ".rb", ".php", ".sh", ".bat", ".ps1", ".sql", ".html", ".htm", ".css", ".gradle", ".properties",
-    ".srt", ".tex",
+    # documents, data, configs
+    ".txt", ".md", ".markdown", ".rst", ".adoc", ".csv", ".tsv", ".json", ".jsonc", ".jsonl", ".xml", ".yaml", ".yml",
+    ".toml", ".ini", ".cfg", ".conf", ".log", ".srt", ".tex", ".properties", ".env", ".lock", ".editorconfig",
+    ".gitignore", ".gitattributes", ".iss", ".spec", ".desktop", ".service", ".plist", ".manifest", ".pro", ".diff", ".patch",
+    # code
+    ".py", ".pyw", ".pyi", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".vue", ".svelte", ".java", ".kt", ".kts",
+    ".gradle", ".groovy", ".scala", ".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".hh", ".cs", ".csproj", ".sln", ".vb",
+    ".fs", ".go", ".mod", ".sum", ".rs", ".rb", ".php", ".swift", ".m", ".mm", ".dart", ".lua", ".pl", ".pm", ".r",
+    ".jl", ".ex", ".exs", ".erl", ".hs", ".clj", ".lisp", ".el", ".asm", ".s", ".v", ".sv", ".vhd", ".cu", ".cuh",
+    ".glsl", ".vert", ".frag", ".wgsl", ".proto", ".graphql", ".gql", ".tf", ".cmake", ".mk", ".make", ".sh", ".bash",
+    ".zsh", ".fish", ".bat", ".cmd", ".ps1", ".psm1", ".sql", ".html", ".htm", ".css", ".scss", ".sass", ".less",
+    ".xaml", ".aidl", ".smali", ".rc", ".ino", ".pas", ".tpl", ".j2", ".ejs", ".svg",
+}
+# files without a useful extension
+TEXT_NAMES = {
+    "dockerfile", "makefile", "cmakelists.txt", "gemfile", "procfile", "jenkinsfile", "vagrantfile", "license", "licence",
+    "readme", "authors", "changelog", "copying", "notice", "codeowners", "gradlew", "mvnw", "requirements.txt",
+    ".gitignore", ".gitattributes", ".dockerignore", ".editorconfig", ".env", ".npmrc", ".prettierrc", ".eslintrc",
 }
 IMAGE_EXT = {".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp"}
 DOC_EXT = {".pdf", ".docx"}
+ARCHIVE_SUFFIXES = (".zip", ".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz", ".txz")
+UNSUPPORTED_ARCHIVES = (".7z", ".rar", ".gz", ".bz2", ".xz")
 MAX_READ_BYTES = 30 * 1024 * 1024
 
 
@@ -22,13 +38,64 @@ class AttachmentError(Exception):
     pass
 
 
+def decode_text(raw: bytes) -> str:
+    """Bytes -> str: UTF-8 (with or without BOM), UTF-16 with BOM, otherwise Windows-1251 (old Russian files)."""
+    if raw.startswith(b"\xef\xbb\xbf"):
+        return raw[3:].decode("utf-8", "replace")
+    if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return raw.decode("utf-16", "replace")
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        pass
+    try:
+        return raw.decode("cp1251")
+    except UnicodeDecodeError:
+        return raw.decode("utf-8", "replace")
+
+
+def looks_like_text(path: str) -> bool:
+    """Sniff the start of a file with an unknown extension: no NUL bytes and almost no control characters."""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(4096)
+    except OSError:
+        return False
+    if not head:
+        return False
+    if head.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return True
+    if b"\x00" in head:
+        return False
+    text = decode_text(head)
+    bad = sum(1 for ch in text if ord(ch) < 32 and ch not in "\t\n\r\f\b")
+    return bad <= max(2, len(text) // 50)
+
+
+def archive_kind(path: str) -> str:
+    """'archive' for supported archives, 'bad-archive' for 7z / rar / single .gz, '' otherwise."""
+    name = Path(path).name.lower()
+    if name.endswith(ARCHIVE_SUFFIXES):
+        return "archive"
+    if name.endswith(UNSUPPORTED_ARCHIVES):
+        return "bad-archive"
+    return ""
+
+
 def kind_of(path: str) -> str:
-    ext = Path(path).suffix.lower()
+    """image | file | archive | dir | bad-archive | unknown"""
+    p = Path(path)
+    if p.is_dir():
+        return "dir"
+    ak = archive_kind(path)
+    if ak:
+        return ak
+    ext = p.suffix.lower()
     if ext in IMAGE_EXT:
         return "image"
-    if ext in TEXT_EXT or ext in DOC_EXT:
+    if ext in TEXT_EXT or ext in DOC_EXT or p.name.lower() in TEXT_NAMES:
         return "file"
-    return "unknown"
+    return "file" if looks_like_text(path) else "unknown"
 
 
 def _docx_text(path: str) -> str:
@@ -68,9 +135,9 @@ def read_document(path: str, max_chars: int) -> tuple[str, bool]:
             text = _pdf_text(path)
         else:
             raw = p.read_bytes()
-            if b"\x00" in raw[:4096]:
+            if b"\x00" in raw[:4096] and not raw.startswith((b"\xff\xfe", b"\xfe\xff")):
                 raise AttachmentError("looks like a binary file")
-            text = raw.decode("utf-8", "replace")
+            text = decode_text(raw)
     except (OSError, zipfile.BadZipFile, KeyError, ElementTree.ParseError) as e:
         raise AttachmentError(str(e)) from e
     except AttachmentError:

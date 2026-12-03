@@ -4,12 +4,12 @@ from __future__ import annotations
 import base64
 import html
 
-from PyQt6.QtCore import QRectF, Qt, pyqtSignal
+from PyQt6.QtCore import QRectF, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QFontMetrics, QPainter, QPainterPath, QPixmap
-from PyQt6.QtWidgets import (QApplication, QDoubleSpinBox, QFrame, QHBoxLayout, QLabel, QMenu, QPushButton,
-                             QScrollArea, QSizePolicy, QSlider, QVBoxLayout, QWidget)
+from PyQt6.QtWidgets import (QApplication, QDoubleSpinBox, QFileDialog, QFrame, QHBoxLayout, QLabel, QMenu,
+                             QMessageBox, QPushButton, QScrollArea, QSizePolicy, QSlider, QVBoxLayout, QWidget)
 
-from .. import markdown_lite
+from .. import codefiles, markdown_lite
 from ..i18n import tr
 
 
@@ -70,6 +70,84 @@ class SliderSpin(QWidget):
             w.blockSignals(False)
 
 
+def flash(btn: QPushButton, text: str, back: str) -> None:
+    """Show a short confirmation on a button ('Copied ✓') and restore its label afterwards."""
+    btn.setText(text)
+
+    def restore() -> None:
+        try:
+            btn.setText(back)
+        except RuntimeError:                      # the bubble was deleted in the meantime
+            pass
+
+    QTimer.singleShot(1500, restore)
+
+
+class CodeBlock(QFrame):
+    """A fenced code block: header with the language / file name and 'Save' + 'Copy' buttons at the top right."""
+
+    def __init__(self, colors: dict, parent=None) -> None:
+        super().__init__(parent)
+        self.c = colors
+        self.lang, self.code, self.name = "", "", ""
+        self.setObjectName("CodeBlock")
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+        head = QFrame()
+        head.setObjectName("CodeHead")
+        hl = QHBoxLayout(head)
+        hl.setContentsMargins(12, 2, 6, 2)
+        hl.setSpacing(2)
+        self.lbl = QLabel()
+        self.lbl.setObjectName("Muted")
+        self.btn_save = QPushButton(tr("Save"))
+        self.btn_copy = QPushButton(tr("Copy"))
+        self.btn_save.setToolTip(tr("Save this code as a file"))
+        self.btn_copy.setToolTip(tr("Copy the code"))
+        for b in (self.btn_save, self.btn_copy):
+            b.setObjectName("CodeBtn")
+            b.setFlat(True)
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_save.clicked.connect(self._save)
+        self.btn_copy.clicked.connect(self._copy)
+        hl.addWidget(self.lbl)
+        hl.addStretch(1)
+        hl.addWidget(self.btn_save)
+        hl.addWidget(self.btn_copy)
+        self.body = QLabel()
+        self.body.setTextFormat(Qt.TextFormat.RichText)
+        self.body.setWordWrap(True)
+        self.body.setContentsMargins(12, 8, 12, 10)
+        self.body.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        lay.addWidget(head)
+        lay.addWidget(self.body)
+
+    def set_code(self, lang: str, code: str, name: str = "") -> None:
+        label = (lang or "code") + (("  ·  " + name) if name else "")
+        if label != self.lbl.text():
+            self.lbl.setText(label)
+        if code != self.code:
+            self.code = code
+            self.body.setText(markdown_lite.render_code(code, self.c))
+        self.lang, self.name = lang, name
+
+    def _copy(self) -> None:
+        QApplication.clipboard().setText(self.code)
+        flash(self.btn_copy, tr("Copied ✓"), tr("Copy"))
+
+    def _save(self) -> None:
+        suggested = codefiles.suggest_filename(codefiles.Block(self.lang, self.code, self.name))
+        path, _ = QFileDialog.getSaveFileName(self, tr("Save this code as a file"), suggested, tr("All files") + " (*)")
+        if not path:
+            return
+        try:
+            codefiles.write_text(path, self.code)
+            flash(self.btn_save, tr("Saved ✓"), tr("Save"))
+        except OSError as e:
+            QMessageBox.warning(self, tr("Save"), str(e))
+
+
 class Bubble(QFrame):
     def __init__(self, role: str, colors: dict) -> None:
         super().__init__()
@@ -77,6 +155,9 @@ class Bubble(QFrame):
         self._raw = ""
         self._think_open = False
         self._think_text = ""
+        self._streaming = False
+        self._blocks: list = []
+        self._parts: list = []                 # [(item, widget)] - the paragraphs and code blocks currently shown
         self.setObjectName("UserBubble" if role == "user" else "BotBubble")
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.customContextMenuRequested.connect(self._menu)
@@ -94,29 +175,71 @@ class Bubble(QFrame):
         self.think_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.think_btn.clicked.connect(self._toggle_think)
         self.think_btn.hide()
-        self.think = QLabel()
-        self.body = QLabel()
-        for lbl in (self.think, self.body):
-            lbl.setWordWrap(True)
-            lbl.setTextFormat(Qt.TextFormat.RichText)
-            lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse
-                                        | Qt.TextInteractionFlag.LinksAccessibleByMouse)
-            lbl.setOpenExternalLinks(True)
+        self.think = self._make_label()
         self.think.hide()
+        self.parts_lay = QVBoxLayout()
+        self.parts_lay.setContentsMargins(0, 0, 0, 0)
+        self.parts_lay.setSpacing(6)
+        # footer under the whole answer: statistics on the left, "Save as ZIP" and "Copy" on the right
+        self.foot = QWidget()
+        fl = QHBoxLayout(self.foot)
+        fl.setContentsMargins(0, 0, 0, 0)
+        fl.setSpacing(6)
         self.meta = QLabel()
         self.meta.setObjectName("Muted")
-        self.meta.hide()
+        self.btn_zip = QPushButton()
+        self.btn_copy = QPushButton(tr("Copy"))
+        self.btn_copy.setToolTip(tr("Copy the whole answer, including the code"))
+        self.btn_zip.setToolTip(tr("Pack the code blocks that have file names into a ZIP archive"))
+        for b in (self.btn_zip, self.btn_copy):
+            b.setObjectName("CodeBtn")
+            b.setFlat(True)
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_zip.hide()
+        self.btn_zip.clicked.connect(self._zip)
+        self.btn_copy.clicked.connect(self._copy_all)
+        fl.addWidget(self.meta, 1)
+        fl.addWidget(self.btn_zip)
+        fl.addWidget(self.btn_copy)
+        self.foot.hide()
         lay.addWidget(self.attach)
         lay.addWidget(self.think_btn, 0, Qt.AlignmentFlag.AlignLeft)
         lay.addWidget(self.think)
-        lay.addWidget(self.body)
-        lay.addWidget(self.meta)
+        lay.addLayout(self.parts_lay)
+        lay.addWidget(self.foot)
 
+    def _make_label(self) -> QLabel:
+        lbl = QLabel()
+        lbl.setWordWrap(True)
+        lbl.setTextFormat(Qt.TextFormat.RichText)
+        lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse
+                                    | Qt.TextInteractionFlag.LinksAccessibleByMouse)
+        lbl.setOpenExternalLinks(True)
+        return lbl
+
+    # ---- actions -------------------------------------------------------
     def _menu(self, pos) -> None:
         menu = QMenu(self)
         act = menu.addAction(tr("Copy message"))
         if menu.exec(self.mapToGlobal(pos)) is act:
             QApplication.clipboard().setText(self._raw)
+
+    def _copy_all(self) -> None:
+        QApplication.clipboard().setText(self._raw)
+        flash(self.btn_copy, tr("Copied ✓"), tr("Copy"))
+
+    def _zip(self) -> None:
+        members = codefiles.zip_members(self._blocks)
+        if not members:
+            return
+        path, _ = QFileDialog.getSaveFileName(self, tr("Save as ZIP"), "notus-files.zip", "ZIP (*.zip)")
+        if not path:
+            return
+        try:
+            codefiles.pack_zip(members, path)
+            flash(self.btn_zip, tr("Saved ✓"), self.btn_zip.text())
+        except OSError as e:
+            QMessageBox.warning(self, tr("Save as ZIP"), str(e))
 
     def _toggle_think(self) -> None:
         self._think_open = not self._think_open
@@ -126,6 +249,7 @@ class Bubble(QFrame):
         self.think_btn.setText(("▾ " if self._think_open else "▸ ") + tr("Thinking") + " (%d)" % len(self._think_text))
         self.think.setVisible(self._think_open)
 
+    # ---- content -------------------------------------------------------
     def set_attachments(self, files, images) -> None:
         while self.attach_lay.count():
             w = self.attach_lay.takeAt(0).widget()
@@ -137,26 +261,74 @@ class Bubble(QFrame):
                 lbl = QLabel()
                 lbl.setPixmap(pm.scaledToHeight(110, Qt.TransformationMode.SmoothTransformation))
                 self.attach_lay.addWidget(lbl)
+        groups: dict = {}                         # files that belong to one project archive share one chip
+        chips: list = []
         for f in files or []:
-            lbl = QLabel("📎 " + f.get("name", "file"))
+            g = f.get("group")
+            if g:
+                if g not in groups:
+                    groups[g] = [0]
+                    chips.append(("\U0001F5C2 ", g, groups[g]))
+                groups[g][0] += 1
+            else:
+                chips.append(("📎 ", f.get("name", "file"), None))
+        for icon, name, cnt in chips:
+            lbl = QLabel(icon + name + ((" · %d" % cnt[0]) if cnt and cnt[0] > 1 else ""))
             lbl.setStyleSheet("background:%s; border-radius:8px; padding:3px 8px;" % self.c["inline_bg"])
             self.attach_lay.addWidget(lbl)
         self.attach_lay.addStretch(1)
         self.attach.setVisible(bool(images or files))
 
+    def _apply_parts(self, items: list) -> None:
+        """Show items = [("text", markdown) | ("html", rich text) | ("code", lang, code, name)], touching only what changed."""
+        keep = 0
+        while (keep < min(len(items), len(self._parts))
+               and (items[keep][0] == "code") == isinstance(self._parts[keep][1], CodeBlock)):
+            keep += 1
+        for _item, w in self._parts[keep:]:
+            self.parts_lay.removeWidget(w)
+            w.setParent(None)
+            w.deleteLater()
+        del self._parts[keep:]
+        for i, item in enumerate(items):
+            if i < len(self._parts):
+                if self._parts[i][0] == item:
+                    continue
+                w = self._parts[i][1]
+            else:
+                w = CodeBlock(self.c) if item[0] == "code" else self._make_label()
+                self.parts_lay.addWidget(w)
+                self._parts.append(None)
+            if item[0] == "code":
+                w.set_code(item[1], item[2], item[3])
+            elif item[0] == "text":
+                w.setText(markdown_lite.render_text(item[1], self.c))
+            else:
+                w.setText(item[1])
+            self._parts[i] = (item, w)
+
     def set_content(self, text: str, reasoning: str = "", show_reasoning: bool = True) -> None:
         self._raw = text
         if self.role == "user":
-            self.body.setText(html.escape(text).replace("\n", "<br>"))
-            self.body.setVisible(bool(text))
+            self._apply_parts([("html", html.escape(text).replace("\n", "<br>"))] if text else [])
             return
         muted = self.c["muted"]
+        items: list = []
+        blocks: list = []
         if text:
-            self.body.setText(markdown_lite.render(text, self.c))
+            for seg in codefiles.split_segments(text):
+                if seg.kind == "text":
+                    items.append(("text", seg.text))
+                else:
+                    name = codefiles.guess_name(seg)
+                    items.append(("code", seg.lang, seg.text, name))
+                    blocks.append(codefiles.Block(seg.lang, seg.text, name))
         elif reasoning:
-            self.body.setText("<span style='color:%s'><i>%s</i></span>" % (muted, html.escape(tr("Thinking…"))))
+            items.append(("html", "<span style='color:%s'><i>%s</i></span>" % (muted, html.escape(tr("Thinking…")))))
         else:
-            self.body.setText("<span style='color:%s'>…</span>" % muted)
+            items.append(("html", "<span style='color:%s'>…</span>" % muted))
+        self._apply_parts(items)
+        self._blocks = blocks
         self._think_text = reasoning
         if reasoning and show_reasoning:
             self.think.setText("<span style='color:%s'><i>%s</i></span>" % (muted, html.escape(reasoning).replace("\n", "<br>")))
@@ -165,13 +337,31 @@ class Bubble(QFrame):
         else:
             self.think_btn.hide()
             self.think.hide()
+        self._refresh_footer()
 
     def set_error(self, text: str) -> None:
-        self.body.setText("<span style='color:%s'>%s</span>" % (self.c["danger"], html.escape(text).replace("\n", "<br>")))
+        self._raw = ""
+        self._blocks = []
+        self._apply_parts([("html", "<span style='color:%s'>%s</span>" % (self.c["danger"], html.escape(text).replace("\n", "<br>")))])
+        self._refresh_footer()
 
     def set_meta(self, text: str) -> None:
         self.meta.setText(text)
-        self.meta.setVisible(bool(text))
+        self._refresh_footer()
+
+    def set_streaming(self, on: bool) -> None:
+        """While an answer is being generated the footer (Copy ...)"""
+        self._streaming = on
+        self._refresh_footer()
+
+    def _refresh_footer(self) -> None:
+        if self.role == "user":
+            return
+        n = len(codefiles.zip_members(self._blocks))
+        self.btn_zip.setVisible(n >= 2)
+        if n >= 2:
+            self.btn_zip.setText(tr("Save as ZIP") + " (%d)" % n)
+        self.foot.setVisible(bool(self._raw) and not self._streaming)
 
 
 class ChatView(QScrollArea):

@@ -22,7 +22,11 @@ def message_text(m: dict) -> str:
     parts = []
     for f in m.get("files") or []:
         note = "\n[…file truncated…]" if f.get("truncated") else ""
-        parts.append("[Attached file: %s]\n```\n%s\n```%s" % (f.get("name", "file"), f.get("text", ""), note))
+        text = f.get("text", "")
+        fence = "```"
+        while fence in text:                 # a README that itself contains ``` must not close our fence early
+            fence += "`"
+        parts.append("[Attached file: %s]\n%s\n%s\n%s%s" % (f.get("name", "file"), fence, text, fence, note))
     if m.get("content"):
         parts.append(m["content"])
     elif m.get("files"):
@@ -46,15 +50,23 @@ def fit_messages(system: str, history: list, n_ctx: int, max_tokens: int, vision
     if system.strip():
         budget -= approx_tokens(system)
     last_user = max((i for i, m in enumerate(history) if m["role"] == "user"), default=-1)
+    # pinned messages (the file tree of an attached project) always stay in the prompt, the newest two at most
+    pinned = [i for i, m in enumerate(history) if m.get("pin") and i != last_user][-2:]
+    for i in pinned:
+        budget -= approx_tokens(message_text(history[i])) + 8
+    budget = max(budget, 256)
     kept: list[tuple[int, dict]] = []
     for i in range(len(history) - 1, -1, -1):
         m = history[i]
+        if i in pinned:
+            continue
         cost = _cost(m, image_tokens) if (i == last_user and vision) else approx_tokens(message_text(m)) + 8
         if kept and cost > budget:
             break
         kept.append((i, m))
         budget -= cost
-    kept.reverse()
+    kept.extend((i, history[i]) for i in pinned)
+    kept.sort(key=lambda t: t[0])
     out: list[dict] = []
     if system.strip():
         out.append({"role": "system", "content": system})

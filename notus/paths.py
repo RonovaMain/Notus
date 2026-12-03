@@ -57,6 +57,13 @@ def chats_dir() -> Path:
     return d
 
 
+def archives_dir() -> Path:
+    """Private copies of project archives attached to chats (one sub-folder per chat)."""
+    d = data_dir() / "archives"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
 def backend_candidates(custom: str = "") -> list[Path]:
     found: list[Path] = []
     if custom:
