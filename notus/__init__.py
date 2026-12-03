@@ -1,6 +1,6 @@
 """Notus — a local GGUF chat GUI for old hardware (llama.cpp backend)."""
 
-__version__ = "0.4.6"
+__version__ = "0.5.7"
 APP_NAME = "Notus"
 AUTHOR = "Ronova"
 REPO_URL = "https://github.com/RonovaMain/Notus"

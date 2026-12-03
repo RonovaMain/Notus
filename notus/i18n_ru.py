@@ -311,4 +311,9 @@ RU = {
     'too much, the end will be cut off': 'слишком много, конец будет обрезан',
     'You can support my projects on Boosty.': 'Поддержать мои проекты можно на Boosty.',
     'Support on Boosty': 'Поддержать на Boosty',
+    'Attach a whole folder as a file tree (you can also drag a folder into the window)': 'Прикрепить всю папку как дерево файлов (можно и перетащить папку в окно)',
+    'Attach a folder': 'Прикрепить папку',
+    'Projects (archives and folders)': 'Проекты (архивы и папки)',
+    'Give the model access to the attached project': 'Дать модели доступ к прикреплённому проекту',
+    'On: the model sees the file tree and asks for the files it needs; Notus reads them from the archive or folder and sends them automatically. Off: the model only sees the tree and asks you to send files — you attach them yourself, which saves context. Applies to projects attached from now on.': 'Включено: модель видит дерево файлов и сама просит нужные файлы; Notus читает их из архива или папки и отправляет автоматически. Выключено: модель видит только дерево и просит вас прислать файлы — вы прикрепляете их сами, это экономит контекст. Действует для проектов, прикреплённых с этого момента.',
 }

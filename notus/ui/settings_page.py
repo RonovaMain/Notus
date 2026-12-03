@@ -152,6 +152,23 @@ class SettingsPage(QWidget):
         lay.addWidget(note)
         col.addWidget(card)
 
+        # project access
+        card, lay = _card()
+        h = QLabel(tr("Projects (archives and folders)"))
+        h.setObjectName("H2")
+        lay.addWidget(h)
+        self.project_access = QCheckBox(tr("Give the model access to the attached project"))
+        self.project_access.setChecked(s.project_ai_access)
+        lay.addWidget(self.project_access)
+        pnote = QLabel(tr("On: the model sees the file tree and asks for the files it needs; Notus reads them from the "
+                          "archive or folder and sends them automatically. Off: the model only sees the tree and asks "
+                          "you to send files — you attach them yourself, which saves context. Applies to projects "
+                          "attached from now on."))
+        pnote.setObjectName("Muted")
+        pnote.setWordWrap(True)
+        lay.addWidget(pnote)
+        col.addWidget(card)
+
         row = QHBoxLayout()
         row.addStretch(1)
         apply_btn = QPushButton(tr("Apply"))
@@ -199,6 +216,7 @@ class SettingsPage(QWidget):
         s.device = self.device.currentData() or "auto"
         s.auto_unload_minutes = self.idle.value()
         s.show_thinking = self.show_think.isChecked()
+        s.project_ai_access = self.project_access.isChecked()
         self.ctx.store.save()
         colors = theme.apply(QApplication.instance(), s.theme, s.accent, s.font_size)
         self.ctx.colors = colors

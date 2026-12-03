@@ -110,6 +110,8 @@ class AppSettings:
     last_model_id: str = ""
     show_params_panel: bool = True
     show_thinking: bool = True      # show the model's reasoning text (collapsed) in bubbles
+    project_ai_access: bool = True  # the model may ask for files of an attached project itself ([[open: ...]]);
+                                    # False = it only sees the file tree and the user sends files by hand
     # --- optional modules (a disabled module is not loaded and costs nothing) ---
     mod_vision: bool = True
     mod_files: bool = True

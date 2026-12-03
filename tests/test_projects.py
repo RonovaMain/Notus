@@ -46,6 +46,8 @@ def main():
     assert len(small) <= 400 and "files," in small, small          # collapsed to fit
     head = P.tree_text("App-main.zip", lst, 2000)
     assert "[[open: path/to/file]]" in head and len(head) < 2200
+    noacc = P.tree_text("App-main.zip", lst, 2000, can_open=False)         # access switched off in Settings
+    assert "[[open" not in noacc and "ask the user to send it" in noacc and "app/src/main/" in noacc
 
     assert P.parse_open_requests("x [[open: README.md, app/src/main/java/com/x/Main.kt]]\n[[open: README.md]]") == [
         "README.md", "app/src/main/java/com/x/Main.kt"]

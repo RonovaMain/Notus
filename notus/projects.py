@@ -296,13 +296,18 @@ def render_tree(entries: list, max_chars: int) -> str:
     return text[:max(max_chars, 200)] + "\n…"
 
 
-def tree_text(name: str, lst: Listing, max_chars: int) -> str:
-    head = ('Project archive "%s": %d files, %s.%s\n'
-            "You only see the file tree below, not the contents. To read files, answer with lines like "
-            "[[open: path/to/file]] (up to %d per reply; a folder path ending with / lists that folder) and stop - "
-            "the contents will be sent to you. Do not guess what unread files contain.\n\n"
+def tree_text(name: str, lst: Listing, max_chars: int, can_open: bool = True) -> str:
+    """Header + file tree. can_open=True: the model may request files itself; False: it must ask the user to send them."""
+    if can_open:
+        rule = ("To read files, answer with lines like [[open: path/to/file]] (up to %d per reply; a folder path ending "
+                "with / lists that folder) and stop - the contents will be sent to you." % MAX_OPEN_PER_REQUEST)
+    else:
+        rule = ("You cannot open files yourself. When you need a file, ask the user to send it and name its exact "
+                "path (for example: please send src/Main.kt).")
+    head = ('Project archive "%s": %d files, %s.%s\nYou only see the file tree below, not the contents. %s '
+            "Do not guess what unread files contain.\n\n"
             % (name, len(lst.entries), fmt_size(lst.size),
-               (" %d build / VCS files hidden." % lst.skipped) if lst.skipped else "", MAX_OPEN_PER_REQUEST))
+               (" %d build / VCS files hidden." % lst.skipped) if lst.skipped else "", rule))
     return head + render_tree(lst.entries, max(600, max_chars - len(head)))
 
 
@@ -329,7 +334,7 @@ def drop_archives(chat_id: str) -> None:
 
 
 def build_attachment(src: Source, lst: Listing, name: str, mode: str, picked: list, max_chars: int,
-                     tree_chars: int) -> dict:
+                     tree_chars: int, can_open: bool = True) -> dict:
     """What goes into the message. mode 'tree': pinned tree + the picked files; mode 'full': all picked files as text.
     Returns {"name", "mode", "files": [{"name", "text", "truncated", "group"}], "pin": bool, "cut": int} where
     'cut' counts the picked files that did not fit, were cut off or could not be read."""
@@ -353,7 +358,7 @@ def build_attachment(src: Source, lst: Listing, name: str, mode: str, picked: li
         files.append({"name": "%s (%d)" % (name, len(parts)), "text": "\n\n".join(parts), "truncated": bool(cut),
                       "group": name})
         return {"name": name, "mode": "full", "files": files, "pin": False, "cut": cut}
-    files.append({"name": "%s — tree" % name, "text": tree_text(name, lst, tree_chars), "truncated": False,
+    files.append({"name": "%s — tree" % name, "text": tree_text(name, lst, tree_chars, can_open), "truncated": False,
                   "group": name})
     used = 0
     for path in picked:

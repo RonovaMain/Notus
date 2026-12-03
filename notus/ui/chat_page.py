@@ -153,6 +153,9 @@ class ChatPage(QWidget):
         self.btn_attach = QPushButton("📎")
         self.btn_attach.setToolTip(tr("Attach images, documents, code or a project archive (you can also paste or drag them in)"))
         self.btn_attach.clicked.connect(self.pick_files)
+        self.btn_folder = QPushButton("📁")
+        self.btn_folder.setToolTip(tr("Attach a whole folder as a file tree (you can also drag a folder into the window)"))
+        self.btn_folder.clicked.connect(self.pick_folder)
         self.input = _InputEdit()
         self.input.setPlaceholderText(tr("Message Notus…  (Enter — send, Shift+Enter — new line)"))
         self.input.setFixedHeight(66)
@@ -167,6 +170,7 @@ class ChatPage(QWidget):
         self.btn_regen.setToolTip(tr("Regenerate the last answer"))
         self.btn_regen.clicked.connect(self.on_regen)
         row.addWidget(self.btn_attach, 0, Qt.AlignmentFlag.AlignBottom)
+        row.addWidget(self.btn_folder, 0, Qt.AlignmentFlag.AlignBottom)
         row.addWidget(self.input, 1)
         side = QVBoxLayout()
         side.setSpacing(6)
@@ -256,6 +260,7 @@ class ChatPage(QWidget):
         self.assistant_combo.setVisible(s.mod_assistants)
         self.think_combo.setVisible(s.mod_thinking)
         self.btn_attach.setVisible(s.mod_files)
+        self.btn_folder.setVisible(s.mod_files)
         if not s.mod_files:
             self.pending_files, self.pending_images, self.pending_projects = [], [], []
             self._refresh_chips()
@@ -399,6 +404,11 @@ class ChatPage(QWidget):
         files, _ = QFileDialog.getOpenFileNames(self, tr("Attach files"), "", FILE_FILTER)
         self.attach_paths(files)
 
+    def pick_folder(self) -> None:
+        d = QFileDialog.getExistingDirectory(self, tr("Attach a folder"), "")
+        if d:
+            self.attach_paths([d])
+
     def attach_paths(self, files: list) -> None:
         if not self.ctx.store.s.mod_files:
             return
@@ -459,12 +469,14 @@ class ChatPage(QWidget):
             if choice is None:
                 return ""
             mode, picked = choice
-            item = projects.build_attachment(src, lst, name, mode, picked, self._max_file_chars(), self._tree_chars())
+            can_open = self.ctx.store.s.project_ai_access
+            item = projects.build_attachment(src, lst, name, mode, picked, self._max_file_chars(), self._tree_chars(),
+                                             can_open)
         except projects.ProjectError as e:
             return "%s: %s" % (name, e)
         finally:
             src.close()
-        if item["mode"] == "tree":
+        if item["mode"] == "tree" and can_open:         # without model access nothing has to be kept for later
             item["ref"] = {"name": name, "mode": "tree",
                            "stored": projects.store_archive(self.chat.id if self.chat else "", path)}
         self.pending_projects.append(item)
@@ -653,7 +665,7 @@ class ChatPage(QWidget):
 
     def _queue_requested_files(self, text: str) -> bool:
         """The model asked for files of an attached archive ([[open: path]]): read them and answer automatically."""
-        if self.chat is None or self._auto_round >= projects.MAX_AUTO_ROUNDS:
+        if self.chat is None or not self.ctx.store.s.project_ai_access or self._auto_round >= projects.MAX_AUTO_ROUNDS:
             return False
         reqs, refs = projects.parse_open_requests(text), self._archive_refs()
         if not reqs or not refs or tuple(reqs) == self._last_open:     # same request twice = the model is stuck

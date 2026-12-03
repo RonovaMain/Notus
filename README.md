@@ -6,7 +6,7 @@
 
 **Private offline chat for GGUF language models — built for old hardware**
 
-*Version 0.4.6 • Author: [Ronova](https://github.com/RonovaMain)*
+*Version 0.5.7 • Author: [Ronova](https://github.com/RonovaMain)*
 
 [English](README.md) • [Русский](README_RU.md)
 
@@ -29,10 +29,11 @@
   - *Copy* at the top of every code block and *Copy* under the whole answer (code included).
   - *Save* a block as a file — the file name is detected from the answer (`**app/Main.kt**`, `` ```python title="x.py" ``, a first-line comment…).
   - *Save as ZIP* packs all named code blocks of an answer into one archive.
-- **Project archives as a file tree** — attach a `.zip`, `.tar.gz` or a folder. Choose:
+- **Projects as a file tree** — attach a `.zip`, `.tar.gz` or drag a whole **folder** into the window (or use the 📁 button). Choose:
   - **File tree** — the model sees only the structure (cheap on small contexts) and asks for what it needs with `[[open: path/to/file]]`; Notus reads those files straight from the archive and sends them back automatically (nothing is extracted to disk). The tree stays in the prompt even when old messages are dropped.
   - **Whole archive as text** — for small projects.
   - `.git`, `node_modules`, build output and binaries are hidden automatically.
+  - **Settings → Projects → "Give the model access to the attached project"** (on by default). Off = the model only sees the tree and asks you to send files, which saves context.
 - **Attachments** — images (vision models), PDF, DOCX and any text / code file (UTF-8, UTF-16, Windows-1251).
 - **Assistants**, thinking on/off, **vision** — optional modules that cost nothing when disabled.
 - **Sharing** — OpenAI-compatible API plus a mobile web chat for your phone or laptop (copy / save / ZIP buttons included).

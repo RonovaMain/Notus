@@ -216,6 +216,33 @@ def _projects():
     win.chats.delete(cp.chat.id)
 
 
+@step("projects: access switch off = tree only, no automatic file requests")
+def _no_access():
+    import zipfile
+    win = ctx["win"]; cp = win.chat_page; s = win.store.s
+    assert s.project_ai_access is True                                   # default: the model may ask for files
+    z = TMP / "proj2.zip"
+    with zipfile.ZipFile(z, "w") as zf:
+        zf.writestr("p/a.py", "print(1)\n")
+    s.project_ai_access = False
+    try:
+        cp._ask_project = lambda name, lst: ("tree", [])
+        cp.pending_files, cp.pending_images, cp.pending_projects = [], [], []
+        cp.attach_paths([str(z)])
+        item = cp.pending_projects[0]
+        assert not item.get("ref") and "[[open" not in item["files"][0]["text"], item
+        cp.input.toPlainText = lambda: "look"; cp.input.clear = lambda: None
+        cp.on_send()
+        before = len(cp.chat.messages)
+        cp.worker.token.emit("need this: [[open: a.py]]")
+        cp.worker.done.emit({"tokens": 3, "seconds": 1.0, "tps": 3.0})
+        assert len(cp.chat.messages) == before + 1 and not cp.chat.messages[-1].get("auto"), "no automatic round expected"
+    finally:
+        s.project_ai_access = True
+    win.chats.delete(cp.chat.id)
+    assert cp.btn_folder is not None
+
+
 @step("about page, Boosty link")
 def _about():
     from notus import DONATE_URL
