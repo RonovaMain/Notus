@@ -6,7 +6,7 @@
 
 **Private offline chat for GGUF language models — built for old hardware**
 
-*Version 0.5.7 • Author: [Ronova](https://github.com/RonovaMain)*
+*Version 0.6.3 • Author: [Ronova](https://github.com/RonovaMain)*
 
 [English](README.md) • [Русский](README_RU.md)
 
@@ -37,7 +37,8 @@
 - **Attachments** — images (vision models), PDF, DOCX and any text / code file (UTF-8, UTF-16, Windows-1251).
 - **Assistants**, thinking on/off, **vision** — optional modules that cost nothing when disabled.
 - **Sharing** — OpenAI-compatible API plus a mobile web chat for your phone or laptop (copy / save / ZIP buttons included).
-- **Themes** (dark / light, accent colours) and English / Russian UI.
+- **System tray** — the close button hides Notus to the tray, so the API and the web chat keep working for VS Code, scripts and browsers while the window is closed. Click the tray icon (or «Open Notus») to bring the window back, «Quit Notus» to exit. Switch it off in Settings.
+- **12 themes** (navy, graphite, ash, AMOLED, ocean, forest, rose, aurora gradient, violet night + light: cloud, cream, classic) with a matching accent colour, applied instantly; the web chat wears the same theme. English / Russian UI.
 
 ## Downloads
 

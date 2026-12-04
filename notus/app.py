@@ -1,6 +1,7 @@
 """Application entry point."""
 from __future__ import annotations
 
+import hashlib
 import os
 import sys
 import time
@@ -37,6 +38,29 @@ def _install_excepthook() -> None:
     sys.excepthook = hook
 
 
+def _single_instance(app):
+    """Notus can sit in the tray, so a second launch must not start another copy (it would fight for the ports):
+    it asks the running one to show its window and exits. Returns (already_running, server_or_None)."""
+    try:
+        from PyQt6.QtNetwork import QLocalServer, QLocalSocket
+    except ImportError:
+        return False, None
+    name = "notus-" + hashlib.md5(str(paths.data_dir()).encode("utf-8", "replace")).hexdigest()[:12]
+    sock = QLocalSocket()
+    sock.connectToServer(name)
+    if sock.waitForConnected(400):
+        sock.write(b"show")
+        sock.flush()
+        sock.waitForBytesWritten(400)
+        sock.disconnectFromServer()
+        return True, None
+    QLocalServer.removeServer(name)             # stale socket of a crashed copy (Linux)
+    server = QLocalServer(app)
+    if not server.listen(name):
+        return False, None
+    return False, server
+
+
 def main(argv=None) -> int:
     argv = list(sys.argv if argv is None else argv)
     selftest = "--selftest" in argv
@@ -60,6 +84,12 @@ def main(argv=None) -> int:
     if icon.exists():
         app.setWindowIcon(QIcon(str(icon)))
 
+    server = None
+    if not selftest:
+        running, server = _single_instance(app)
+        if running:
+            return 0
+
     store = Store()
     store.load()
     lang = store.s.language
@@ -70,8 +100,15 @@ def main(argv=None) -> int:
 
     win = MainWindow(store, colors)
     win.show()
+    if server is not None:
+        def _second_launch() -> None:
+            conn = server.nextPendingConnection()
+            if conn is not None:
+                conn.close()
+            win.show_from_tray()
+        server.newConnection.connect(_second_launch)
     if selftest:
-        QTimer.singleShot(1500, win.close)
+        QTimer.singleShot(1500, win.quit_app)
     code = app.exec()
     store.save()
     return code

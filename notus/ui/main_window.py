@@ -5,9 +5,9 @@ import time
 from collections import deque
 
 from PyQt6.QtCore import Qt, QTimer
-from PyQt6.QtGui import QKeySequence, QPixmap, QShortcut
-from PyQt6.QtWidgets import (QButtonGroup, QFileDialog, QFrame, QInputDialog, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMainWindow,
-                             QMenu, QPushButton, QStackedWidget, QVBoxLayout, QWidget)
+from PyQt6.QtGui import QIcon, QKeySequence, QPixmap, QShortcut
+from PyQt6.QtWidgets import (QApplication, QButtonGroup, QFileDialog, QFrame, QInputDialog, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMainWindow,
+                             QMenu, QPushButton, QStackedWidget, QSystemTrayIcon, QVBoxLayout, QWidget)
 
 from .. import APP_NAME, __version__, paths
 from ..backend import ServerManager
@@ -37,6 +37,8 @@ class MainWindow(QMainWindow):
         self.resize(1320, 840)
         self.setMinimumSize(1000, 660)
         self.setAcceptDrops(True)
+        self._quitting = False                  # True = the next close really quits (not "hide to tray")
+        self.tray: QSystemTrayIcon | None = None
         hw = detect_hardware()
         self.server = ServerManager(self)
         self.chats = ChatStore()
@@ -50,6 +52,7 @@ class MainWindow(QMainWindow):
         self.server.log_line.connect(self._on_log)
         self.server.failed.connect(self._on_failed)
         self.server.state_changed.connect(self._on_state)
+        self.share.status_changed.connect(self._refresh_tray)
         store.models_changed.connect(self.chat_page.refresh_models)
         self.poller = StatsPoller(hw, self)
         self.poller.updated.connect(self._on_stats)
@@ -61,6 +64,7 @@ class MainWindow(QMainWindow):
         self.idle_timer.start(30000)
         QShortcut(QKeySequence("Ctrl+N"), self, activated=self.new_chat)
         self.apply_modules()
+        self._setup_tray()
         if self._chat_list:
             self._open_chat(self._chat_list[0].id)
         else:
@@ -265,6 +269,7 @@ class MainWindow(QMainWindow):
         self.lbl_state.setText({"unloaded": tr("Model unloaded — memory is free"),
                                 "loading": tr("Loading {name}…").format(name=e.name if e else ""),
                                 "ready": tr("{name} is ready").format(name=e.name if e else "")}[state])
+        self._refresh_tray()
 
     def _on_stats(self, hw, rss_mb: int) -> None:
         self.ctx.hw = hw
@@ -290,6 +295,7 @@ class MainWindow(QMainWindow):
                 (self.stack.currentIndex() == PAGE_SHARE and not s.mod_share):
             self.show_page(PAGE_CHAT)
         self.share.apply()
+        self._refresh_tray()
 
     def refresh_devices(self) -> None:
         if self._probe is not None and self._probe.isRunning():
@@ -331,8 +337,83 @@ class MainWindow(QMainWindow):
             self.show_page(PAGE_CHAT)
             self.chat_page.attach_paths(files)
 
+    # ---- system tray ---------------------------------------------------
+    def _setup_tray(self) -> None:
+        """Tray icon with «Open» / «Quit». Without a tray (some Linux desktops) the close button just quits."""
+        if not QSystemTrayIcon.isSystemTrayAvailable():
+            return
+        QApplication.setQuitOnLastWindowClosed(False)       # hiding the window to the tray must not end the program
+        icon = QIcon(str(paths.asset("icon.png")))
+        tray = QSystemTrayIcon(icon, self)
+        menu = QMenu(self)
+        self.act_open = menu.addAction(tr("Open Notus"))
+        self.act_open.triggered.connect(self.show_from_tray)
+        menu.addSeparator()
+        self.act_tray_model = menu.addAction("")
+        self.act_tray_model.setEnabled(False)
+        self.act_tray_share = menu.addAction("")
+        self.act_tray_share.setEnabled(False)
+        menu.addSeparator()
+        self.act_quit = menu.addAction(tr("Quit Notus"))
+        self.act_quit.triggered.connect(self.quit_app)
+        tray.setContextMenu(menu)
+        tray.activated.connect(self._on_tray_activated)
+        self._tray_menu = menu                              # keep a reference
+        self.tray = tray
+        try:                                                # Windows log-off / shutdown must not be blocked by "hide to tray"
+            QApplication.instance().commitDataRequest.connect(lambda *_: setattr(self, "_quitting", True))
+        except Exception:
+            pass
+        self._refresh_tray()
+
+    def _refresh_tray(self) -> None:
+        if self.tray is None:
+            return
+        self.tray.setVisible(bool(self.store.s.close_to_tray))
+        srv, e = self.server, self.server.entry
+        if srv.state == "ready" and e is not None:
+            model = tr("Model: {name}").format(name=e.name)
+        elif srv.state == "loading":
+            model = tr("Loading {name}…").format(name=e.name if e else "")
+        else:
+            model = tr("No model loaded")
+        gw = self.share.gw
+        share = tr("Web chat / API: port {port}").format(port=self.store.s.share_port) if gw is not None else tr("Web chat / API: off")
+        self.act_tray_model.setText(model)
+        self.act_tray_share.setText(share)
+        self.tray.setToolTip("%s\n%s\n%s" % (APP_NAME, model, share))
+
+    def _on_tray_activated(self, reason) -> None:
+        if reason in (QSystemTrayIcon.ActivationReason.Trigger, QSystemTrayIcon.ActivationReason.DoubleClick):
+            self.show_from_tray()
+
+    def show_from_tray(self) -> None:
+        """Bring the window back (also used when a second copy of Notus is started)."""
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
+    def _hide_to_tray_ok(self) -> bool:
+        return (not self._quitting) and self.tray is not None and bool(self.store.s.close_to_tray)
+
+    def quit_app(self) -> None:
+        """Really quit: stop the server and the model, save everything."""
+        self._quitting = True
+        self.close()
+        QApplication.quit()
+
     # ---- shutdown ------------------------------------------------------
     def closeEvent(self, e) -> None:
+        if self._hide_to_tray_ok():
+            e.ignore()
+            self.hide()
+            if not self.store.s.tray_hint_shown:
+                self.store.s.tray_hint_shown = True
+                self.store.save_later()
+                self.tray.showMessage(APP_NAME, tr("Notus keeps running in the system tray: the web chat and API stay available. "
+                                                   "Click the tray icon to open the window, or choose «Quit Notus» in its menu."),
+                                      QSystemTrayIcon.MessageIcon.Information, 7000)
+            return
         self.poller.stop()
         self.share.stop()
         if self._probe is not None:
@@ -340,5 +421,8 @@ class MainWindow(QMainWindow):
         self.chat_page.shutdown()
         self.server.unload()
         self.poller.wait(3000)
+        if self.tray is not None:
+            self.tray.hide()
         self.store.save()
         super().closeEvent(e)
+        QApplication.quit()

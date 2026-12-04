@@ -99,8 +99,8 @@ class Assistant:
 @dataclass
 class AppSettings:
     language: str = "auto"          # auto | en | ru
-    theme: str = "dark"             # dark | light
-    accent: str = "violet"
+    theme: str = "notus"            # key of ui/theme.py THEMES (the default for new installs: DEFAULT_THEME there)
+    accent: str = "sky"             # key of ui/theme.py ACCENTS
     font_size: int = 10
     backend_dir: str = ""
     models_dir: str = ""
@@ -108,6 +108,8 @@ class AppSettings:
     device: str = "auto"            # auto | cpu | backend device id (e.g. Vulkan0)
     auto_unload_minutes: int = 0    # 0 = never
     last_model_id: str = ""
+    close_to_tray: bool = True      # the window's close button hides Notus into the system tray (API / web chat keep running)
+    tray_hint_shown: bool = False   # the "Notus keeps running in the tray" balloon was shown once
     show_params_panel: bool = True
     show_thinking: bool = True      # show the model's reasoning text (collapsed) in bubbles
     project_ai_access: bool = True  # the model may ask for files of an attached project itself ([[open: ...]]);

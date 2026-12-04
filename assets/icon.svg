@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" fill="none">
+  <defs>
+    <linearGradient id="bg1" x1="0" y1="0" x2="1024" y2="1024" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0B0F19"/>
+      <stop offset="100%" stop-color="#171E36"/>
+    </linearGradient>
+    <linearGradient id="waveGrad" x1="240" y1="240" x2="784" y2="784" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#93C5FD"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1024" height="1024" rx="232" fill="url(#bg1)"/>
+
+  <!-- Верхний поток -->
+  <path d="M256 440C256 320.7 352.7 224 472 224H768C768 343.3 671.3 440 552 440H256Z" fill="url(#waveGrad)"/>
+  
+  <!-- Нижний встречный поток (диалог) -->
+  <path d="M768 584C768 703.3 671.3 800 552 800H256C256 680.7 352.7 584 472 584H768Z" fill="url(#waveGrad)" fill-opacity="0.72"/>
+</svg>

@@ -4,16 +4,19 @@ TEMPLATE = r"""<!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#0d0f15">
+<meta name="theme-color" content="__THEMECOLOR__">
+<link rel="icon" type="image/svg+xml" href="__FAVICON__">
+<link rel="apple-touch-icon" href="/icon.png">
 <title>Notus</title>
 <style>
 :root{--bg:#f3f4f8;--s1:#fff;--s2:#eceff6;--bd:#d9deea;--tx:#1b2030;--mu:#667089;--ub:#e4e8f6;--ac:#7c5cff;--cb:#eef0f7;--dg:#e5484d}
 @media (prefers-color-scheme:dark){:root{--bg:#0d0f15;--s1:#141720;--s2:#1b1f2b;--bd:#2a3040;--tx:#e7eaf3;--mu:#8b94aa;--ub:#252a3d;--cb:#0a0c11}}
+/*__THEME__*/
 *{box-sizing:border-box}html,body{height:100%;margin:0}
 body{background:var(--bg);color:var(--tx);font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-text-size-adjust:100%}
 button,select,textarea,input{font:inherit;color:inherit}
 button{background:var(--s2);border:1px solid var(--bd);border-radius:10px;padding:8px 12px;cursor:pointer}
-button.pri{background:var(--ac);border-color:var(--ac);color:#fff;font-weight:600}
+button.pri{background:var(--pg,var(--ac));border-color:var(--ac);color:var(--ap,#fff);font-weight:600}
 button:disabled{opacity:.5}
 select,textarea,input[type=text],input[type=password],input[type=number]{background:var(--s2);border:1px solid var(--bd);border-radius:10px;padding:8px 10px;width:100%}
 #app{display:flex;height:100%}
@@ -68,7 +71,7 @@ header select{flex:1;min-width:0}
 <body>
 <div id="app">
  <aside id="drawer">
-  <div id="brand"><svg width="30" height="30" viewBox="0 0 64 64"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#18143f"/><stop offset="1" stop-color="#7a52ff"/></linearGradient></defs><rect width="64" height="64" rx="15" fill="url(#g)"/><path d="M19 46V19l26 27V19" fill="none" stroke="#9fe9ff" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/></svg>NOTUS</div>
+  <div id="brand">__ICON__NOTUS</div>
   <button class="pri" id="new"></button>
   <div id="chats"></div>
   <button id="export"></button>
@@ -645,6 +648,7 @@ initUI();
 
 
 import json as _json
+from urllib.parse import quote as _quote
 
 from . import mathtext as _mt
 
@@ -656,5 +660,8 @@ _TABLES = {
 from . import codefiles as _cf
 
 _CODE = {"LANGS": {k: [list(a), list(e)] for k, (a, e) in _cf._LANGS.items()}, "KNOWN": sorted(_cf.KNOWN_NAMES)}
+ICON_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><defs><linearGradient id="nb" x1="0" y1="0" x2="1024" y2="1024" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#0B0F19"/><stop offset="1" stop-color="#171E36"/></linearGradient><linearGradient id="nw" x1="240" y1="240" x2="784" y2="784" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#93C5FD"/></linearGradient></defs><rect width="1024" height="1024" rx="232" fill="url(#nb)"/><path d="M256 440C256 320.7 352.7 224 472 224H768C768 343.3 671.3 440 552 440H256Z" fill="url(#nw)"/><path d="M768 584C768 703.3 671.3 800 552 800H256C256 680.7 352.7 584 472 584H768Z" fill="url(#nw)" fill-opacity="0.72"/></svg>'      # same artwork as assets/icon.svg (logo in the page + favicon)
 HTML = (TEMPLATE.replace("__MATHTABLES__", _json.dumps(_TABLES, ensure_ascii=False))
-        .replace("__CODETABLES__", _json.dumps(_CODE, ensure_ascii=False)))
+        .replace("__CODETABLES__", _json.dumps(_CODE, ensure_ascii=False))
+        .replace("__ICON__", ICON_SVG.replace("<svg ", '<svg width="30" height="30" ', 1))
+        .replace("__FAVICON__", "data:image/svg+xml," + _quote(ICON_SVG, safe="")))

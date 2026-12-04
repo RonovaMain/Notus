@@ -122,6 +122,7 @@ class W(M):
     def text(self): return self._text
     def setText(self, t): self.__dict__["_text"] = str(t)
     def deleteLater(self): pass
+    def raise_(self): pass
     def closeEvent(self, e): pass
     def resizeEvent(self, e): pass
     def keyPressEvent(self, e): pass

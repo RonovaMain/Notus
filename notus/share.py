@@ -151,3 +151,17 @@ class ShareController(QObject, Controller):
 
     def touch(self) -> None:
         self.api_activity = time.time()
+
+    def web_theme(self) -> tuple[str, str]:
+        """The web chat wears the same theme as the desktop window."""
+        c = self.ctx.colors
+        try:
+            vars_ = [("bg", c["bg"]), ("s1", c["surface"]), ("s2", c["surface2"]), ("bd", c["border"]), ("tx", c["text"]),
+                     ("mu", c["muted"]), ("ub", c["user_bubble"]), ("ac", c["accent"]), ("cb", c["code_bg"]), ("dg", c["danger"]),
+                     ("ap", c.get("primary_text", c["accent_text"]))]
+            if c.get("grad"):
+                vars_.append(("pg", "linear-gradient(90deg,%s)" % ",".join(c["grad"])))
+            css = ":root{%s;color-scheme:%s}" % (";".join("--%s:%s" % kv for kv in vars_), "dark" if c.get("dark") else "light")
+            return css, c["bg"]
+        except (KeyError, TypeError):
+            return "", "#0d0f15"

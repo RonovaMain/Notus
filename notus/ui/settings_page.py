@@ -64,13 +64,15 @@ class SettingsPage(QWidget):
             self.lang.addItem(label, v)
         self.lang.setCurrentIndex(max(0, self.lang.findData(s.language)))
         self.theme = QComboBox()
-        for label, v in ((tr("Dark"), "dark"), (tr("Light"), "light")):
-            self.theme.addItem(label, v)
+        for key in theme.THEME_ORDER:
+            self.theme.addItem(theme.theme_label(key), key)
         self.theme.setCurrentIndex(max(0, self.theme.findData(s.theme)))
         self.accent = QComboBox()
         for name in theme.ACCENTS:
-            self.accent.addItem(name.capitalize(), name)
+            self.accent.addItem(theme.accent_label(name), name)
         self.accent.setCurrentIndex(max(0, self.accent.findData(s.accent)))
+        self.theme.currentIndexChanged.connect(self._on_theme_picked)       # live preview: the theme applies at once
+        self.accent.currentIndexChanged.connect(self._preview_theme)
         self.show_think = QCheckBox(tr("Show the model's thinking text in answers (collapsed)"))
         self.show_think.setChecked(s.show_thinking)
         self.font_spin = QSpinBox()
@@ -123,6 +125,14 @@ class SettingsPage(QWidget):
         g.addWidget(self.port, 2, 1)
         g.addWidget(QLabel(tr("Unload the model when idle for")), 3, 0)
         g.addWidget(self.idle, 3, 1)
+        self.close_tray = QCheckBox(tr("Closing the window hides Notus to the system tray (API and web chat keep working)"))
+        self.close_tray.setChecked(s.close_to_tray)
+        lay.addWidget(self.close_tray)
+        tray_note = QLabel(tr("Click the tray icon to open the window again; right-click it for «Open» and «Quit». "
+                              "If your desktop has no system tray, the close button simply quits Notus."))
+        tray_note.setObjectName("Muted")
+        tray_note.setWordWrap(True)
+        lay.addWidget(tray_note)
         note = QLabel(tr("The backend only listens on 127.0.0.1 (this computer). Notus never connects to the internet."))
         note.setObjectName("Muted")
         note.setWordWrap(True)
@@ -205,6 +215,30 @@ class SettingsPage(QWidget):
         if d:
             self.backend.setText(d)
 
+    def _on_theme_picked(self) -> None:
+        """A theme brings its own best-looking accent; the accent can still be changed afterwards."""
+        t = theme.THEMES.get(self.theme.currentData() or "")
+        if t:
+            self.accent.blockSignals(True)
+            self.accent.setCurrentIndex(max(0, self.accent.findData(t["accent"])))
+            self.accent.blockSignals(False)
+        self._preview_theme()
+
+    def _preview_theme(self) -> None:
+        s = self.ctx.store.s
+        s.theme, s.accent = self.theme.currentData(), self.accent.currentData()
+        self._restyle()
+        self.ctx.store.save_later()
+
+    def _restyle(self) -> None:
+        s = self.ctx.store.s
+        colors = theme.apply(QApplication.instance(), s.theme, s.accent, self.font_spin.value())
+        target = self.ctx.colors                    # keep the same dict object: bubbles / dialogs hold a reference to it
+        target.clear()
+        target.update(colors)
+        self.theme_changed.emit(target)
+        self.refresh_hw()
+
     def apply(self) -> None:
         s = self.ctx.store.s
         s.language, s.theme = self.lang.currentData(), self.theme.currentData()
@@ -217,10 +251,9 @@ class SettingsPage(QWidget):
         s.auto_unload_minutes = self.idle.value()
         s.show_thinking = self.show_think.isChecked()
         s.project_ai_access = self.project_access.isChecked()
+        s.close_to_tray = self.close_tray.isChecked()
         self.ctx.store.save()
-        colors = theme.apply(QApplication.instance(), s.theme, s.accent, s.font_size)
-        self.ctx.colors = colors
-        self.theme_changed.emit(colors)
+        self._restyle()
         self.modules_changed.emit()
         if s.backend_dir != old_backend:
             self.devices_requested.emit()

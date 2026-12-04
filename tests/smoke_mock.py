@@ -290,7 +290,55 @@ def _main():
     win._on_devices(win.ctx.devices)
     win._check_idle(); win._on_state("unloaded"); win._on_state("loading"); win._on_state("ready")
     win.new_chat(); win._on_chat_changed(win.chat_page.chat)
+    win._quitting = True
     win.closeEvent(type("E", (), {"accept": lambda s: None, "ignore": lambda s: None})())
+
+
+@step("tray: close hides to tray, tray menu, quit really quits")
+def _tray():
+    win = ctx["win"]; st = ctx["store"].s
+    win._quitting = False
+    win._setup_tray()
+    assert win.tray is not None
+    win.tray.hide = lambda: None
+    ignored = []
+    ev = type("E", (), {"accept": lambda s: None, "ignore": lambda s: ignored.append(1)})()
+    st.close_to_tray = True
+    win.closeEvent(ev)
+    assert ignored == [1] and win.store.s.tray_hint_shown is True       # hidden, hint shown once
+    win._refresh_tray(); win.show_from_tray()
+    st.close_to_tray = False                                            # option off -> the close button quits
+    assert win._hide_to_tray_ok() is False
+    st.close_to_tray = True
+    win._quitting = True
+    assert win._hide_to_tray_ok() is False
+    win._quitting = False
+
+
+@step("themes: every theme has every colour, readable button text, web chat follows the theme")
+def _themes():
+    from notus.ui import theme
+    need = {"bg", "surface", "surface2", "border", "text", "muted", "user_bubble", "code_bg", "code_fg", "inline_bg"}
+    assert len(theme.THEMES) == len(theme.THEME_ORDER) >= 10 and theme.DEFAULT_THEME in theme.THEMES
+    for key, t in theme.THEMES.items():
+        assert need <= set(t), (key, need - set(t))
+        assert t["accent"] in theme.ACCENTS, key
+        for name in theme.ACCENTS:
+            c = theme.colors(key, name)
+            assert c["accent_text"] in ("#ffffff", c["bg"] if c["dark"] else c["text"]), (key, name)
+            assert c["primary_bg"] and c["primary_hover"] and c["primary_text"]
+        assert theme.theme_label(key)
+    assert theme.colors("nope", "nope")["theme"] == theme.DEFAULT_THEME       # unknown names fall back
+    assert theme.accent_text_for("#93c5fd", "#0b0f19") == "#0b0f19"           # light accent -> dark text
+    assert theme.accent_text_for("#7c5cff", "#0b0f19") == "#ffffff"           # strong accent -> white text
+    win = ctx["win"]
+    win.ctx.colors.clear(); win.ctx.colors.update(theme.colors("aurora", "pink"))
+    css, bar = win.share.web_theme()
+    assert css.startswith(":root{") and "--pg:linear-gradient" in css and "color-scheme:dark" in css and bar == win.ctx.colors["bg"]
+    win.ctx.colors.clear(); win.ctx.colors.update(theme.colors("cloud", "blue"))
+    assert "color-scheme:light" in win.share.web_theme()[0]
+    sp = win.settings_page
+    sp.theme.setCurrentIndex(max(0, sp.theme.findData("cream"))); sp._on_theme_picked(); sp.apply()
 
 
 ok = True

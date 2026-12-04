@@ -16,6 +16,8 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from . import paths
+
 MAX_BODY = 64 * 1024 * 1024
 PROXY_PATHS = {
     "/v1/chat/completions": "/v1/chat/completions",
@@ -41,6 +43,10 @@ class Controller:
 
     def touch(self) -> None:                    # remote activity (for the idle auto-unload)
         pass
+
+    def web_theme(self) -> tuple[str, str]:
+        """(CSS that overrides the web chat colours, browser theme colour). Empty = the page's built-in light/dark."""
+        return "", "#0d0f15"
 
 
 class Gateway:
@@ -145,15 +151,24 @@ def _make_handler(gw: Gateway):
                 if not gw.webui:
                     return self._error(404, "the web chat is disabled in Notus settings")
                 from .webui import HTML
-                return self._send(200, HTML.replace("__VERSION__", gw.version).encode("utf-8"), "text/html; charset=utf-8")
+                css, bar = gw.controller.web_theme()
+                page = HTML.replace("__VERSION__", gw.version).replace("/*__THEME__*/", css).replace("__THEMECOLOR__", bar)
+                return self._send(200, page.encode("utf-8"), "text/html; charset=utf-8")
             if path == "/health":
                 info = gw.controller.info()
                 return self._json(200, {"status": "ok", "state": info.get("state"), "model": info.get("loaded")})
-            if path == "/favicon.ico":
-                self.send_response(204)
-                self.send_header("Content-Length", "0")
-                self.end_headers()
-                return
+            if path in ("/favicon.ico", "/icon.png"):
+                name, ctype = ("icon.ico", "image/x-icon") if path == "/favicon.ico" else ("icon.png", "image/png")
+                try:
+                    data = paths.asset(name).read_bytes()
+                except OSError:
+                    data = b""
+                if not data:
+                    self.send_response(204)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                return self._send(200, data, ctype)
             if not self._authorized():
                 return self._error(401, "invalid or missing API key")
             if path in ("/v1/models", "/models"):
