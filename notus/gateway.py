@@ -3,8 +3,10 @@
 One stable address (host:port) in front of the internal llama-server:
   * /v1/chat/completions, /v1/completions, /v1/models   - for VS Code, Continue, scripts ...
   * /                                                     - mobile-friendly web chat (phone / laptop browser)
-  * /api/info, /api/load, /api/unload                     - used by the web chat
+  * /api/info, /api/load, /api/unload, /api/stop          - used by the web chat and Notus Link
+  * /api/jobs                                              - background generation for Notus Link (see jobs.py)
 The gateway can load / switch models on demand through the controller (the Qt side).
+A small UDP responder (discovery.py) lets Notus Link find the computer on the local network.
 """
 from __future__ import annotations
 
@@ -12,11 +14,16 @@ import hmac
 import http.client
 import json
 import os
+import socket
+import ssl
 import threading
 import time
+from urllib.parse import parse_qs
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import paths
+from .discovery import DiscoveryResponder
+from .jobs import JobManager
 
 MAX_BODY = 64 * 1024 * 1024
 PROXY_PATHS = {
@@ -26,6 +33,7 @@ PROXY_PATHS = {
     "/completions": "/v1/completions",
 }
 LOAD_TIMEOUT = 900.0
+FEATURES = ["jobs", "stop", "discovery", "tls"]       # what Notus Link may rely on (reported by /health and /api/info)
 
 
 class Controller:
@@ -51,27 +59,126 @@ class Controller:
 
 class Gateway:
     def __init__(self, controller: Controller, host: str, port: int, api_key: str = "", allow_switch: bool = True,
-                 autoload: bool = True, webui: bool = True, version: str = "") -> None:
+                 autoload: bool = True, webui: bool = True, version: str = "", tls_context: ssl.SSLContext | None = None,
+                 tls_fingerprint: str = "", require_tls: bool = False) -> None:
         self.controller = controller
+        # TLS and plain HTTP share one port (the first byte tells them apart). With require_tls other devices must use TLS.
+        self.tls_context, self.tls_fp, self.require_tls = tls_context, tls_fingerprint, require_tls
+        self.loopback_exempt = True
         self.host, self.port, self.api_key = host, port, api_key
         self.allow_switch, self.autoload, self.webui, self.version = allow_switch, autoload, webui, version
         self.stats = {"requests": 0, "errors": 0, "last_client": "", "last_time": 0.0}
         self._server: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
+        self.jobs = JobManager(self)
+        self.discovery: DiscoveryResponder | None = None
+        self._active: dict[int, dict] = {}          # generations that stream through this gateway right now
+        self._active_lock = threading.Lock()
+        self._active_seq = 0
+
+    # ---- generations that are running ------------------------------------
+    def register(self, sock, client: str) -> int:
+        """sock = the connection to the model backend (kept separately: http.client forgets it for HTTP/1.0 answers)."""
+        with self._active_lock:
+            self._active_seq += 1
+            self._active[self._active_seq] = {"sock": sock, "client": client, "stopped": False, "since": time.time()}
+            return self._active_seq
+
+    def unregister(self, token: int) -> bool:
+        """Forget the generation; True if it was stopped on purpose."""
+        with self._active_lock:
+            entry = self._active.pop(token, None)
+        return bool(entry and entry["stopped"])
+
+    def was_stopped(self, token: int) -> bool:
+        with self._active_lock:
+            e = self._active.get(token)
+            return bool(e and e["stopped"])
+
+    def stop_generation(self) -> int:
+        """Stops every running answer (streams and background jobs). Returns how many were stopped."""
+        with self._active_lock:
+            entries = list(self._active.values())
+            for e in entries:
+                e["stopped"] = True
+        for e in entries:
+            sock = e["sock"]
+            if sock is not None:
+                try:
+                    sock.shutdown(socket.SHUT_RDWR)        # wakes the handler thread blocked on the model backend
+                except OSError:
+                    pass
+        return len(entries) + self.jobs.cancel_all()
+
+    @property
+    def generating(self) -> bool:
+        with self._active_lock:
+            if self._active:
+                return True
+        return self.jobs.generating_count() > 0
+
+    def active_clients(self) -> list[str]:
+        with self._active_lock:
+            return [e["client"] for e in self._active.values()]
+
+    def _discovery_info(self) -> dict:
+        try:
+            model = self.controller.info().get("loaded")
+        except Exception:
+            model = None
+        return {"app": "notus", "name": socket.gethostname(), "port": self.port, "version": self.version,
+                "auth": bool(self.api_key), "model": model, "tls": self.tls_context is not None, "fp": self.tls_fp}
 
     # ---- lifecycle -----------------------------------------------------
     def start(self) -> None:
         """Raises OSError if the port is busy."""
+        gw = self
+
         class Server(ThreadingHTTPServer):
             daemon_threads = True
             allow_reuse_address = os.name != "nt"     # on Windows SO_REUSEADDR would hide port conflicts
+
+            def finish_request(self, request, client_address):
+                """Runs in the connection's own thread: TLS handshake or plain HTTP, decided by the first byte."""
+                sock = request
+                try:
+                    request.settimeout(10)
+                    first = request.recv(1, socket.MSG_PEEK)
+                    if not first:
+                        return
+                    if first == b"\x16" and gw.tls_context is not None:
+                        sock = gw.tls_context.wrap_socket(request, server_side=True)
+                    elif gw.require_tls and not (gw.loopback_exempt and client_address[0] in ("127.0.0.1", "::1")):
+                        body = b'{"error": {"message": "Encryption is required: connect with https:// (Notus Link does this by itself)."}}'
+                        request.sendall(b"HTTP/1.1 426 Upgrade Required\r\nContent-Type: application/json\r\nConnection: close\r\n"
+                                        b"Content-Length: " + str(len(body)).encode() + b"\r\n\r\n" + body)
+                        return
+                    sock.settimeout(None)
+                except (OSError, ssl.SSLError):
+                    return                                # port scanner, wrong protocol, handshake refused
+                try:
+                    self.RequestHandlerClass(sock, client_address, self)
+                finally:
+                    if sock is not request:
+                        try:
+                            sock.close()
+                        except OSError:
+                            pass
 
         self._server = Server((self.host, self.port), _make_handler(self))
         self._thread = threading.Thread(target=self._server.serve_forever, kwargs={"poll_interval": 0.3},
                                         name="notus-gateway", daemon=True)
         self._thread.start()
+        if self.host not in ("127.0.0.1", "localhost"):
+            self.discovery = DiscoveryResponder(self._discovery_info)
+            if not self.discovery.start():
+                self.discovery = None
 
     def stop(self) -> None:
+        if self.discovery is not None:
+            self.discovery.stop()
+            self.discovery = None
+        self.jobs.cancel_all()
         if self._server is not None:
             self._server.shutdown()
             self._server.server_close()
@@ -120,6 +227,10 @@ def _make_handler(gw: Gateway):
             gw._note(self.client_address[0], True)
             self._json(status, {"error": {"message": message, "type": "notus_error", "code": status}})
 
+        @property
+        def is_tls(self) -> bool:
+            return isinstance(self.connection, ssl.SSLSocket)
+
         def _authorized(self) -> bool:
             if not gw.api_key:
                 return True
@@ -156,7 +267,9 @@ def _make_handler(gw: Gateway):
                 return self._send(200, page.encode("utf-8"), "text/html; charset=utf-8")
             if path == "/health":
                 info = gw.controller.info()
-                return self._json(200, {"status": "ok", "state": info.get("state"), "model": info.get("loaded")})
+                return self._json(200, {"status": "ok", "state": info.get("state"), "model": info.get("loaded"), "app": "notus",
+                                        "name": socket.gethostname(), "version": gw.version, "auth": bool(gw.api_key),
+                                        "features": FEATURES, "tls": gw.tls_context is not None, "fp": gw.tls_fp})
             if path in ("/favicon.ico", "/icon.png"):
                 name, ctype = ("icon.ico", "image/x-icon") if path == "/favicon.ico" else ("icon.png", "image/png")
                 try:
@@ -177,8 +290,25 @@ def _make_handler(gw: Gateway):
                 return self._json(200, {"object": "list", "data": data})
             if path == "/api/info":
                 info = gw.controller.info()
-                info.update(version=gw.version, allow_switch=gw.allow_switch)
+                info.update(version=gw.version, allow_switch=gw.allow_switch, name=socket.gethostname(), features=FEATURES,
+                            generating=gw.generating, jobs=gw.jobs.running_count(), tls=gw.tls_context is not None, fp=gw.tls_fp,
+                            encrypted=self.is_tls)
                 return self._json(200, info)
+            if path == "/api/jobs":
+                return self._json(200, {"jobs": gw.jobs.listing()})
+            if path.startswith("/api/jobs/"):
+                job = gw.jobs.get(path[len("/api/jobs/"):].strip("/"))
+                if job is None:
+                    return self._error(404, "unknown job (it may have expired)")
+                q = parse_qs(self.path.split("?", 1)[1]) if "?" in self.path else {}
+
+                def num(name: str, default: float = 0) -> float:
+                    try:
+                        return float(q.get(name, [default])[0])
+                    except (TypeError, ValueError):
+                        return float(default)
+                gw.controller.touch()
+                return self._json(200, gw.jobs.snapshot(job, int(num("c")), int(num("r")), num("wait")))
             self._error(404, "unknown endpoint")
 
         def do_POST(self) -> None:
@@ -205,6 +335,22 @@ def _make_handler(gw: Gateway):
                     return self._error(403, "model switching is disabled in Notus settings")
                 gw.controller.unload_model()
                 return self._json(200, {"ok": True})
+            if path == "/api/stop":
+                return self._json(200, {"ok": True, "stopped": gw.stop_generation()})
+            if path == "/api/jobs":
+                try:
+                    data = json.loads(body or b"{}")
+                except ValueError:
+                    return self._error(400, "invalid JSON")
+                if not isinstance(data, dict) or not isinstance(data.get("messages"), list) or not data["messages"]:
+                    return self._error(400, "the request needs a non-empty \"messages\" list")
+                job = gw.jobs.submit(data, self.client_address[0])
+                return self._json(202, {"id": job.id, "status": job.status})
+            if path.startswith("/api/jobs/") and path.endswith("/cancel"):
+                jid = path[len("/api/jobs/"):-len("/cancel")].strip("/")
+                if not gw.jobs.cancel(jid):
+                    return self._error(404, "unknown job (it may have expired)")
+                return self._json(200, {"ok": True})
             target = PROXY_PATHS.get(path)
             if target is None:
                 return self._error(404, "unknown endpoint")
@@ -222,8 +368,11 @@ def _make_handler(gw: Gateway):
             gw.controller.touch()
             gw._note(self.client_address[0])
             conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3600)
+            token = None
             started = False
             try:
+                conn.connect()
+                token = gw.register(conn.sock, self.client_address[0])
                 conn.request("POST", target, body, {"Content-Type": "application/json"})
                 resp = conn.getresponse()
                 self.send_response(resp.status)
@@ -239,10 +388,14 @@ def _make_handler(gw: Gateway):
                         break
                     self.wfile.write(chunk)
                     self.wfile.flush()
+                if gw.was_stopped(token):
+                    self._end_stopped()
             except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                 pass                              # the client left; closing the backend connection stops generation
             except (OSError, http.client.HTTPException) as e:      # includes IncompleteRead (backend crashed)
-                if not started:
+                if gw.was_stopped(token):         # stopped on purpose (Stop in Notus or POST /api/stop)
+                    self._end_stopped()
+                elif not started:
                     self._error(502, "the model backend is not reachable: %s" % e)
                 else:                         # the stream was already open: finish it with an error event
                     gw._note(self.client_address[0], True)
@@ -253,6 +406,14 @@ def _make_handler(gw: Gateway):
                     except OSError:
                         pass
             finally:
+                gw.unregister(token)
                 conn.close()
+
+        def _end_stopped(self) -> None:
+            try:
+                self.wfile.write(b"data: [DONE]\n\n")
+                self.wfile.flush()
+            except OSError:
+                pass
 
     return Handler

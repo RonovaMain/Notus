@@ -28,6 +28,7 @@ select,textarea,input[type=text],input[type=password],input[type=number]{backgro
 .ci span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ci b{font-weight:400;color:var(--mu);padding:0 6px}
 main{flex:1;display:flex;flex-direction:column;min-width:0;height:100%}
+.lnk{display:block;margin:6px 2px;color:var(--ac);text-decoration:none;font-size:14px}
 header{display:flex;align-items:center;gap:8px;padding:calc(8px + env(safe-area-inset-top)) 12px 8px;background:var(--s1);border-bottom:1px solid var(--bd)}
 header select{flex:1;min-width:0}
 #menu{display:none}
@@ -75,6 +76,7 @@ header select{flex:1;min-width:0}
   <button class="pri" id="new"></button>
   <div id="chats"></div>
   <button id="export"></button>
+  <a id="applink" class="lnk" href="#">📱 Notus Link</a>
   <small style="color:var(--mu)">Notus __VERSION__</small>
  </aside>
  <div id="scrim"></div>
@@ -133,6 +135,7 @@ const jget=(k,d)=>{try{const v=JSON.parse(LS.getItem(k));return v??d}catch(e){re
 let key=(location.hash.match(/key=([^&]+)/)||[])[1]||LS.getItem("notus.key")||"";
 if(key)key=decodeURIComponent(key);
 if(location.hash)history.replaceState(null,"",location.pathname);
+(function(){var a=document.getElementById("applink");if(!a)return;var q="host="+encodeURIComponent(location.hostname)+"&port="+(location.port||(location.protocol==="https:"?443:80));if(key)q+="&key="+encodeURIComponent(key);a.href="notuslink://connect?"+q}());
 if(key)LS.setItem("notus.key",key);
 
 let info={models:[],assistants:[],state:"unloaded",loaded:null,allow_switch:true};

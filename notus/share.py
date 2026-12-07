@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ipaddress
+import os
 import socket
 import threading
 import time
@@ -11,6 +12,7 @@ from PyQt6.QtCore import QObject, pyqtSignal
 
 from . import __version__
 from .config import image_cap, image_side, vision_active
+from . import tls
 from .gateway import Controller, Gateway
 
 
@@ -72,14 +74,32 @@ class ShareController(QObject, Controller):
             self.error = "The sharing port must differ from the internal backend port."
             self.status_changed.emit()
             return
+        tls_ctx, fp = None, ""
+        if s.share_lan:                                   # encryption only matters beyond this computer
+            pair = tls.ensure_cert()
+            if pair is not None:
+                try:
+                    tls_ctx, fp = tls.server_context(*pair), tls.fingerprint(pair[0])
+                except (OSError, ValueError):
+                    tls_ctx, fp = None, ""
+        self.tls_fp = fp
         gw = Gateway(self, "0.0.0.0" if s.share_lan else "127.0.0.1", s.share_port, s.share_key,
-                     s.share_allow_switch, s.share_autoload, s.share_webui, __version__)
+                     s.share_allow_switch, s.share_autoload, s.share_webui, __version__,
+                     tls_context=tls_ctx, tls_fingerprint=fp, require_tls=bool(s.share_require_tls and tls_ctx is not None))
         try:
             gw.start()
             self.gw = gw
         except OSError as e:
             self.error = "Cannot use port %d: %s" % (s.share_port, e)
         self.status_changed.emit()
+
+    tls_fp = ""
+
+    def new_certificate(self) -> str:
+        """Replaces the certificate (phones that pinned the old one must be paired again). Returns the new fingerprint."""
+        pair = tls.ensure_cert(regenerate=True)
+        self.apply()
+        return tls.fingerprint(pair[0]) if pair else ""
 
     def stop(self) -> None:
         if self.gw is not None:
@@ -96,8 +116,40 @@ class ShareController(QObject, Controller):
         assistants = [] if not s.mod_assistants else [{"id": a.id, "name": a.name, "system_prompt": a.system_prompt, "temperature": a.temperature,
                        "think": a.think} for a in list(s.assistants)]
         side = image_side(image_cap(cur.load, srv._vram)) if cur is not None else 768
+        for row, m in zip(models, list(s.models)):
+            row["size"] = self._file_size(m.path)
+            row["ctx"] = m.load.n_ctx
+        hw = getattr(self.ctx, "hw", None)
+        hardware = {}
+        if hw is not None:
+            hardware = {"cpu": hw.cpu_name, "ram_mb": hw.ram_total_mb, "gpu": hw.gpus[0].name if hw.gpus else "",
+                        "vram_mb": hw.vram_total_mb}
         return {"state": srv.state, "loaded": cur.name if (ready and cur) else None, "models": models,
-                "assistants": assistants, "image_side": side}
+                "assistants": assistants, "image_side": side, "ctx": cur.load.n_ctx if (ready and cur) else 0,
+                "hardware": hardware}
+
+    _sizes: dict = {}
+
+    @classmethod
+    def _file_size(cls, path: str) -> int:
+        """Model file size in bytes (cached: /api/info is polled by phones every few seconds)."""
+        try:
+            mtime = os.path.getmtime(path)
+        except OSError:
+            return 0
+        hit = cls._sizes.get(path)
+        if hit and hit[0] == mtime:
+            return hit[1]
+        try:
+            size = os.path.getsize(path)
+        except OSError:
+            return 0
+        cls._sizes[path] = (mtime, size)
+        return size
+
+    def stop_generation(self) -> int:
+        """Stop button in the Notus window: ends answers that phones / VS Code are waiting for."""
+        return self.gw.stop_generation() if self.gw is not None else 0
 
     def _find(self, requested):
         if not requested:

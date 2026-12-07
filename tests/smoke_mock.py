@@ -262,6 +262,19 @@ def _share():
     r = c.getresponse(); data = json.loads(r.read())
     assert r.status == 200 and data["models"][0]["vision"] is not None and data["assistants"], data
     sp._refresh_activity(); sp._refresh_texts(); sp._refresh_status()
+    # Notus 0.6.4 additions: richer info for Notus Link, /health, background jobs endpoint, stop
+    assert "ctx" in data and "hardware" in data and "size" in data["models"][0] and "jobs" in data["features"] and data["generating"] is False, data
+    c2 = http.client.HTTPConnection("127.0.0.1", 38931, timeout=5)
+    c2.request("GET", "/health"); h = json.loads(c2.getresponse().read())
+    assert h["auth"] is True and h["name"] and "stop" in h["features"], h
+    c3 = http.client.HTTPConnection("127.0.0.1", 38931, timeout=5)
+    c3.request("POST", "/api/stop", b"{}", {"Authorization": "Bearer k", "Content-Length": "2"})
+    assert json.loads(c3.getresponse().read())["stopped"] == 0
+    assert win.share.stop_generation() == 0
+    # the Notus Link card: link + QR text are filled in
+    sp.mode.setCurrentIndex(0); sp._refresh_texts()
+    assert sp._link().startswith("notuslink://connect?host=") and "key=k" in sp._link() and sp.link_addr.text().endswith(":38931")
+    sp._stop_remote()
     win.share.stop()
 
 

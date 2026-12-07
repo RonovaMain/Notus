@@ -3,13 +3,16 @@ from __future__ import annotations
 
 import io
 import secrets
+import socket
 import time
 
 from PyQt6.QtCore import Qt, QTimer, QUrl
 from PyQt6.QtGui import QDesktopServices, QPixmap
 from PyQt6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
-                             QPlainTextEdit, QPushButton, QScrollArea, QSpinBox, QVBoxLayout, QWidget)
+                             QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSpinBox, QVBoxLayout, QWidget)
 
+from .. import tls
+from ..discovery import make_link
 from ..i18n import tr
 from ..share import lan_addresses
 
@@ -123,6 +126,73 @@ class SharePage(QWidget):
         lay.addWidget(hint)
         col.addWidget(card)
 
+        # --- Notus Link (Android app)
+        card, lay = _card()
+        h = QLabel(tr("Notus Link: the Android app"))
+        h.setObjectName("H2")
+        lay.addWidget(h)
+        lrow = QHBoxLayout()
+        lrow.setSpacing(16)
+        self.link_qr = QLabel()
+        self.link_qr.setFixedSize(190, 190)
+        self.link_qr.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        lrow.addWidget(self.link_qr)
+        lcol = QVBoxLayout()
+        self.link_steps = QLabel(tr("On the phone open Notus Link → Add server → Scan QR code. "
+                                    "Or just tap «Find Notus on Wi-Fi»: the app finds this computer by itself."))
+        self.link_steps.setWordWrap(True)
+        lcol.addWidget(self.link_steps)
+        lg = QGridLayout()
+        lg.setHorizontalSpacing(12)
+        lg.setColumnStretch(1, 1)
+        self.link_ip = QComboBox()
+        self.link_ip.currentIndexChanged.connect(self._refresh_link)
+        self.link_addr = QLineEdit()
+        self.link_addr.setReadOnly(True)
+        self.link_key = QLineEdit()
+        self.link_key.setReadOnly(True)
+        self.link_key.setEchoMode(QLineEdit.EchoMode.Password)
+        b_show = QPushButton(tr("Show"))
+        b_show.setCheckable(True)
+        b_show.toggled.connect(lambda on: self.link_key.setEchoMode(QLineEdit.EchoMode.Normal if on else QLineEdit.EchoMode.Password))
+        b_caddr = QPushButton(tr("Copy"))
+        b_caddr.clicked.connect(lambda: _copy(self.link_addr.text()))
+        b_ckey2 = QPushButton(tr("Copy"))
+        b_ckey2.clicked.connect(lambda: _copy(self.link_key.text()))
+        lg.addWidget(QLabel(tr("Network")), 0, 0)
+        lg.addWidget(self.link_ip, 0, 1, 1, 2)
+        lg.addWidget(QLabel(tr("Address")), 1, 0)
+        lg.addWidget(self.link_addr, 1, 1)
+        lg.addWidget(b_caddr, 1, 2)
+        lg.addWidget(QLabel(tr("Access key")), 2, 0)
+        krow2 = QHBoxLayout()
+        krow2.addWidget(self.link_key, 1)
+        krow2.addWidget(b_show)
+        lg.addLayout(krow2, 2, 1)
+        lg.addWidget(b_ckey2, 2, 2)
+        lcol.addLayout(lg)
+        b_clink = QPushButton(tr("Copy connection link"))
+        b_clink.clicked.connect(lambda: _copy(self._link()))
+        lcol.addWidget(b_clink, 0, Qt.AlignmentFlag.AlignLeft)
+        self.enc_label = QLabel()
+        self.enc_label.setWordWrap(True)
+        self.enc_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        lcol.addWidget(self.enc_label)
+        self.require_tls = QCheckBox(tr("Accept only encrypted connections from other devices"))
+        self.require_tls.setChecked(s.share_require_tls)
+        lcol.addWidget(self.require_tls)
+        b_cert = QPushButton(tr("New certificate…"))
+        b_cert.clicked.connect(self._new_certificate)
+        lcol.addWidget(b_cert, 0, Qt.AlignmentFlag.AlignLeft)
+        self.link_note = QLabel()
+        self.link_note.setObjectName("Muted")
+        self.link_note.setWordWrap(True)
+        lcol.addWidget(self.link_note)
+        lcol.addStretch(1)
+        lrow.addLayout(lcol, 1)
+        lay.addLayout(lrow)
+        col.addWidget(card)
+
         # --- web chat
         card, lay = _card()
         h = QLabel(tr("Web chat for your phone or another computer"))
@@ -194,11 +264,16 @@ class SharePage(QWidget):
         h.setObjectName("H2")
         lay.addWidget(h)
         self.activity = QLabel()
+        self.activity.setWordWrap(True)
         lay.addWidget(self.activity)
+        self.b_stop = QPushButton(tr("Stop remote generation"))
+        self.b_stop.clicked.connect(self._stop_remote)
+        self.b_stop.setEnabled(False)
+        lay.addWidget(self.b_stop, 0, Qt.AlignmentFlag.AlignLeft)
         col.addWidget(card)
         col.addStretch(1)
 
-        for w in (self.enable, self.allow_switch, self.autoload, self.webui):
+        for w in (self.enable, self.allow_switch, self.autoload, self.webui, self.require_tls):
             w.toggled.connect(self._refresh_warn)
         self.mode.currentIndexChanged.connect(self._refresh_warn)
         self.key.textChanged.connect(self._refresh_warn)
@@ -221,8 +296,65 @@ class SharePage(QWidget):
             return addrs[0][1] if addrs else "127.0.0.1"
         return "127.0.0.1"
 
+    def _link_host(self) -> str:
+        if self.link_ip.count() and self.link_ip.currentData():
+            return self.link_ip.currentData()
+        return self._host()
+
+    def _scheme(self) -> str:
+        """https for the web chat / API addresses once encryption is mandatory for other devices."""
+        return "https" if (self.require_tls.isChecked() and self.share.tls_fp) else "http"
+
+    def _link(self) -> str:
+        fp = self.share.tls_fp if self.mode.currentData() else ""
+        return make_link(self._link_host(), self.port.value(), self.key.text(), socket.gethostname(), fp)
+
+    def _new_certificate(self) -> None:
+        ok = QMessageBox.question(self, "Notus", tr("Create a new certificate? Phones paired with the old one must scan the QR code again."))
+        if ok == QMessageBox.StandardButton.Yes:
+            self.share.new_certificate()
+            self._refresh_texts()
+
+    def _stop_remote(self) -> None:
+        self.share.stop_generation()
+        self._refresh_activity()
+
+    def _refresh_link(self, *_a) -> None:
+        lan = bool(self.mode.currentData())
+        self.link_addr.setText("%s:%d" % (self._link_host(), self.port.value()))
+        self.link_key.setText(self.key.text())
+        if not lan:
+            self.link_note.setText(tr("Notus Link needs «Devices on my local network» above (then press Apply)."))
+        elif not self.key.text():
+            self.link_note.setText(tr("Set an access key: without it anyone on your Wi-Fi could use the model."))
+        else:
+            self.link_note.setText(tr("The code contains the address and the key: show it only to your own devices."))
+        fp = self.share.tls_fp
+        if not lan:
+            self.enc_label.setText("🔓 " + tr("Local mode: nothing leaves this computer, so no encryption is needed."))
+        elif fp:
+            self.enc_label.setText("🔒 " + tr("Encrypted with TLS. Certificate fingerprint (SHA-256):") + "<br><tt>%s</tt>" % tls.pretty(fp)[:47] + "…")
+            self.enc_label.setToolTip(tls.pretty(fp))
+        elif tls.available():
+            self.enc_label.setText(tr("The encryption certificate is created when you press Apply."))
+        else:
+            self.enc_label.setText("⚠ " + tr("Encryption is unavailable: install the 'cryptography' package."))
+        pm = None
+        if segno is not None:
+            try:
+                buf = io.BytesIO()
+                segno.make(self._link(), error="m").save(buf, kind="png", scale=5, border=2)
+                pm = QPixmap()
+                pm.loadFromData(buf.getvalue())
+            except Exception:
+                pm = None
+        if pm is not None and not pm.isNull():
+            self.link_qr.setPixmap(pm.scaled(190, 190, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.FastTransformation))
+        else:
+            self.link_qr.setText("QR\n(" + tr("install the 'segno' package") + ")")
+
     def _web_url(self, with_key: bool) -> str:
-        url = "http://%s:%d/" % (self._host(), self.port.value())
+        url = "%s://%s:%d/" % (self._scheme(), self._host(), self.port.value())
         return url + ("#key=" + self.key.text() if with_key and self.key.text() else "")
 
     def refresh_models(self) -> None:
@@ -249,13 +381,23 @@ class SharePage(QWidget):
 
     def _refresh_texts(self, *_a) -> None:
         host, port = self._host(), self.port.value()
-        base = "http://%s:%d/v1" % (host, port)
+        base = "%s://%s:%d/v1" % (self._scheme(), host, port)
         self.base_edit.setText(base)
         key = self.key.text() or "notus"
         model = self.model_pick.currentText() or "my-model"
         addrs = lan_addresses() if self.mode.currentData() else []
+        cur_ip = self.link_ip.currentData()
+        self.link_ip.blockSignals(True)
+        self.link_ip.clear()
+        for iface, ip in addrs:
+            self.link_ip.addItem("%s (%s)" % (ip, iface), ip)
+        if not addrs:
+            self.link_ip.addItem("127.0.0.1", "127.0.0.1")
+        self.link_ip.setCurrentIndex(max(0, self.link_ip.findData(cur_ip)))
+        self.link_ip.blockSignals(False)
+        self._refresh_link()
         lines = ["<b>%s</b>" % tr("Web chat addresses:")]
-        for u in ([("http://%s:%d/" % (a, port)) for _i, a in addrs] or ["http://127.0.0.1:%d/" % port]):
+        for u in ([("%s://%s:%d/" % (self._scheme(), a, port)) for _i, a in addrs] or ["http://127.0.0.1:%d/" % port]):
             lines.append("<a href='%s'>%s</a>" % (u, u))
         self.urls_lbl.setText("<br>".join(lines))
         self.urls_lbl.setOpenExternalLinks(True)
@@ -307,12 +449,21 @@ class SharePage(QWidget):
         gw = self.share.gw
         if gw is None:
             self.activity.setText(tr("Sharing is off"))
+            self.b_stop.setEnabled(False)
             return
         st = gw.stats
         last = ""
         if st["last_time"]:
             last = " · %s %s (%d %s)" % (tr("last request from"), st["last_client"], int(time.time() - st["last_time"]), tr("s ago"))
-        self.activity.setText("%d %s%s" % (st["requests"], tr("requests"), last))
+        text = "%d %s%s" % (st["requests"], tr("requests"), last)
+        busy = gw.generating
+        if busy:
+            who = ", ".join(sorted(set(gw.active_clients()))) or "Notus Link"
+            text += "\n" + tr("Generating an answer for {who}…").format(who=who)
+        if gw.jobs.running_count():
+            text += "\n" + tr("Background jobs: {n}").format(n=gw.jobs.running_count())
+        self.activity.setText(text)
+        self.b_stop.setEnabled(busy or gw.jobs.running_count() > 0)
 
     def apply(self) -> None:
         s = self.ctx.store.s
@@ -322,5 +473,6 @@ class SharePage(QWidget):
         s.share_port, s.share_key = self.port.value(), self.key.text()
         s.share_allow_switch, s.share_autoload, s.share_webui = (
             self.allow_switch.isChecked(), self.autoload.isChecked(), self.webui.isChecked())
+        s.share_require_tls = self.require_tls.isChecked()
         self.ctx.store.save()
         self.share.apply()
