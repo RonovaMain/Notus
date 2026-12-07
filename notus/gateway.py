@@ -33,6 +33,7 @@ PROXY_PATHS = {
     "/completions": "/v1/completions",
 }
 LOAD_TIMEOUT = 900.0
+AUTH_FAILS, AUTH_WINDOW, AUTH_BLOCK = 8, 60.0, 60.0    # 8 wrong keys within a minute: that address is paused for a minute
 FEATURES = ["jobs", "stop", "discovery", "tls"]       # what Notus Link may rely on (reported by /health and /api/info)
 
 
@@ -65,6 +66,9 @@ class Gateway:
         # TLS and plain HTTP share one port (the first byte tells them apart). With require_tls other devices must use TLS.
         self.tls_context, self.tls_fp, self.require_tls = tls_context, tls_fingerprint, require_tls
         self.loopback_exempt = True
+        self._auth_lock = threading.Lock()
+        self._auth_fail: dict[str, list[float]] = {}
+        self._auth_block: dict[str, float] = {}
         self.host, self.port, self.api_key = host, port, api_key
         self.allow_switch, self.autoload, self.webui, self.version = allow_switch, autoload, webui, version
         self.stats = {"requests": 0, "errors": 0, "last_client": "", "last_time": 0.0}
@@ -75,6 +79,31 @@ class Gateway:
         self._active: dict[int, dict] = {}          # generations that stream through this gateway right now
         self._active_lock = threading.Lock()
         self._active_seq = 0
+
+    # ---- guessing the access key: slowed down to nothing -------------------
+    def auth_blocked(self, ip: str) -> int:
+        """Seconds left of the pause for this address (0 = free). This computer itself is never paused."""
+        if self.loopback_exempt and ip in ("127.0.0.1", "::1"):
+            return 0
+        with self._auth_lock:
+            left = self._auth_block.get(ip, 0.0) - time.time()
+            if left > 0:
+                return int(left) + 1
+            self._auth_block.pop(ip, None)
+            return 0
+
+    def auth_failed(self, ip: str) -> None:
+        now = time.time()
+        with self._auth_lock:
+            recent = [t for t in self._auth_fail.get(ip, []) if now - t < AUTH_WINDOW] + [now]
+            if len(recent) >= AUTH_FAILS:
+                self._auth_block[ip] = now + AUTH_BLOCK
+                recent = []
+            self._auth_fail[ip] = recent
+
+    def auth_ok(self, ip: str) -> None:
+        with self._auth_lock:
+            self._auth_fail.pop(ip, None)
 
     # ---- generations that are running ------------------------------------
     def register(self, sock, client: str) -> int:
@@ -207,6 +236,8 @@ def _make_handler(gw: Gateway):
 
         # ---- helpers ---------------------------------------------------
         def _cors(self) -> None:
+            if not gw.api_key:           # without a key no web page may read answers: any site could otherwise use your model
+                return
             self.send_header("Access-Control-Allow-Origin", "*")
             self.send_header("Access-Control-Allow-Headers", "authorization, content-type, x-api-key")
             self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
@@ -216,6 +247,9 @@ def _make_handler(gw: Gateway):
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Referrer-Policy", "no-referrer")
             self._cors()
             self.end_headers()
             self.wfile.write(body)
@@ -234,9 +268,30 @@ def _make_handler(gw: Gateway):
         def _authorized(self) -> bool:
             if not gw.api_key:
                 return True
+            ip = self.client_address[0]
+            if gw.auth_blocked(ip):                       # too many wrong keys: do not even compare
+                return False
             auth = self.headers.get("Authorization", "")
             token = auth[7:].strip() if auth.lower().startswith("bearer ") else self.headers.get("x-api-key", "")
-            return hmac.compare_digest(token.encode("utf-8"), gw.api_key.encode("utf-8"))
+            ok = hmac.compare_digest(token.encode("utf-8"), gw.api_key.encode("utf-8"))      # constant time
+            if ok:
+                gw.auth_ok(ip)
+            return ok
+
+        def _reject_auth(self) -> None:
+            ip = self.client_address[0]
+            wait = gw.auth_blocked(ip)
+            if wait:
+                body = json.dumps({"error": {"message": "too many wrong keys, try again in %d s" % wait, "type": "notus_error", "code": 429}}).encode()
+                self.send_response(429)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Retry-After", str(wait))
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            gw.auth_failed(ip)
+            self._error(401, "invalid or missing API key")
 
         def _body(self) -> bytes | None:
             try:
@@ -283,7 +338,7 @@ def _make_handler(gw: Gateway):
                     return
                 return self._send(200, data, ctype)
             if not self._authorized():
-                return self._error(401, "invalid or missing API key")
+                return self._reject_auth()
             if path in ("/v1/models", "/models"):
                 info = gw.controller.info()
                 data = [{"id": m["name"], "object": "model", "created": 0, "owned_by": "notus"} for m in info["models"]]
@@ -314,7 +369,7 @@ def _make_handler(gw: Gateway):
         def do_POST(self) -> None:
             path = self.path.split("?", 1)[0]
             if not self._authorized():
-                return self._error(401, "invalid or missing API key")
+                return self._reject_auth()
             body = self._body()
             if body is None:
                 return
@@ -391,7 +446,10 @@ def _make_handler(gw: Gateway):
                 if gw.was_stopped(token):
                     self._end_stopped()
             except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
-                pass                              # the client left; closing the backend connection stops generation
+                # either the client left (closing the backend connection stops the generation), or the backend
+                # connection was cut on purpose by "Stop": then the client still gets a clean end of the stream
+                if gw.was_stopped(token):
+                    self._end_stopped()
             except (OSError, http.client.HTTPException) as e:      # includes IncompleteRead (backend crashed)
                 if gw.was_stopped(token):         # stopped on purpose (Stop in Notus or POST /api/stop)
                     self._end_stopped()

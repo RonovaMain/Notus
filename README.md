@@ -6,7 +6,7 @@
 
 **Private offline chat for GGUF language models — built for old hardware**
 
-*Version 0.7.2 • Author: [Ronova](https://github.com/RonovaMain)*
+*Version 0.8.3 • Author: [Ronova](https://github.com/RonovaMain)*
 
 [English](README.md) • [Русский](README_RU.md)
 
@@ -37,7 +37,7 @@
 - **Attachments** — images (vision models), PDF, DOCX and any text / code file (UTF-8, UTF-16, Windows-1251).
 - **Assistants**, thinking on/off, **vision** — optional modules that cost nothing when disabled.
 - **Sharing** — OpenAI-compatible API plus a mobile web chat for your phone or laptop (copy / save / ZIP buttons included).
-- **Notus Link** — the Android app for your phone (separate project). «Remote & API» shows a QR code with address and key; the app also finds the computer by itself (UDP discovery on port 47862), keeps chats on the phone and can let the PC generate an answer in the background while the phone sleeps.
+- **[Notus Link](https://github.com/RonovaMain/Notus-Link)** — the Android app for your phone (separate project). «Remote & API» shows a QR code with address and key; the app also finds the computer by itself (UDP discovery on port 47862), keeps chats on the phone and can let the PC generate an answer in the background while the phone sleeps.
 - **System tray** — the close button hides Notus to the tray, so the API and the web chat keep working for VS Code, scripts and browsers while the window is closed. Click the tray icon (or «Open Notus») to bring the window back, «Quit Notus» to exit. Switch it off in Settings.
 - **12 themes** (navy, graphite, ash, AMOLED, ocean, forest, rose, aurora gradient, violet night + light: cloud, cream, classic) with a matching accent colour, applied instantly; the web chat wears the same theme. English / Russian UI.
 
@@ -76,6 +76,9 @@ You can support my projects on **[Boosty](https://boosty.to/ronovamain/donate)**
 
 Developer: **Ronova** — [GitHub](https://github.com/RonovaMain)
 
-## Encryption
+## Encryption and security
 
-When sharing is open to the local network, Notus answers on the same port both over plain HTTP and over **TLS** (the first byte decides). The certificate is self-signed, created once in the data folder, and its SHA-256 fingerprint is shown on the «Remote & API» page and stored in the QR code. Notus Link pins that fingerprint (like an SSH host key), so messages, images and files are encrypted and nobody on the Wi-Fi can pose as your computer. Tick «Accept only encrypted connections from other devices» to refuse plain HTTP (this computer itself is exempt, so local tools keep working). Browsers will warn about the self-signed certificate: that is expected.
+When sharing is open to the local network, Notus answers on one port both over plain HTTP and over **TLS** (the first byte decides). The certificate is self-signed, created once in the data folder; its SHA-256 fingerprint is shown **in full** on the «Remote & API» page (4 lines of 8 bytes, with a Copy button) and stored in the QR code. Notus Link pins that fingerprint (like an SSH host key), so nobody on the Wi-Fi can pose as your computer.
+
+- **Accept only encrypted connections** from other devices is **on by default** (this computer itself is exempt, so local tools keep working). Browsers warn about the self-signed certificate: that is expected.
+- The access key is compared in constant time; 8 wrong keys within a minute pause that address for a minute (HTTP 429). Without a key, CORS is closed so no web page can use your model.

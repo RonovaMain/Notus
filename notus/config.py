@@ -131,7 +131,7 @@ class AppSettings:
     share_allow_switch: bool = True
     share_autoload: bool = True
     share_webui: bool = True
-    share_require_tls: bool = False   # other devices must use the encrypted connection (https); plain http only from this PC
+    share_require_tls: bool = True    # other devices must use the encrypted connection (https); plain http only from this PC
     models: list = field(default_factory=list)   # list[ModelEntry]
     assistants: list = field(default_factory=list)   # list[Assistant]
 

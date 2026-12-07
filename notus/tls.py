@@ -87,8 +87,19 @@ def pretty(fp: str) -> str:
     return ":".join(fp[i:i + 2] for i in range(0, len(fp), 2))
 
 
+def pretty_lines(fp: str, per_line: int = 8) -> list[str]:
+    """The whole fingerprint in neat lines (32 bytes = 4 lines of 8), easy to compare with the phone, nothing cut off."""
+    groups = pretty(fp).split(":")
+    return [":".join(groups[i:i + per_line]) for i in range(0, len(groups), per_line)]
+
+
 def server_context(cert: Path, key: Path) -> ssl.SSLContext:
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2          # no TLS 1.0 / 1.1, no SSL
+    # TLS 1.2: only key exchange with forward secrecy + authenticated encryption (AES-GCM / ChaCha20-Poly1305: the
+    # cipher and its message authentication code are one primitive, so a changed byte makes the record fail).
+    # TLS 1.3 only has such suites. CBC + HMAC, RC4, 3DES, static RSA key exchange are not offered at all.
+    ctx.set_ciphers("ECDHE+AESGCM:ECDHE+CHACHA20")
+    ctx.options |= ssl.OP_NO_COMPRESSION | getattr(ssl, "OP_NO_RENEGOTIATION", 0)
     ctx.load_cert_chain(str(cert), str(key))
     return ctx

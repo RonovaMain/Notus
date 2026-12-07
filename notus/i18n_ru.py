@@ -366,4 +366,7 @@ RU = {
     'Encrypted with TLS. Certificate fingerprint (SHA-256):': 'Шифрование TLS включено. Отпечаток сертификата (SHA-256):',
     'The encryption certificate is created when you press Apply.': 'Сертификат шифрования создаётся при нажатии «Применить».',
     "Encryption is unavailable: install the 'cryptography' package.": "Шифрование недоступно: установите пакет 'cryptography'.",
+    'Copy fingerprint': 'Копировать отпечаток',
+    'Compare these 4 lines with the ones the phone shows when you add the server.': 'Сравните эти 4 строки с теми, что телефон показывает при добавлении сервера.',
+    'Make the window wider to show the parameters panel.': 'Расширьте окно, чтобы показать панель параметров.',
 }

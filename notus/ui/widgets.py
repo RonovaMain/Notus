@@ -4,10 +4,10 @@ from __future__ import annotations
 import base64
 import html
 
-from PyQt6.QtCore import QRectF, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QPoint, QRect, QRectF, QSize, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QFontMetrics, QPainter, QPainterPath, QPixmap
 from PyQt6.QtWidgets import (QApplication, QDoubleSpinBox, QFileDialog, QFrame, QHBoxLayout, QLabel, QMenu,
-                             QMessageBox, QPushButton, QScrollArea, QSizePolicy, QSlider, QVBoxLayout, QWidget)
+                             QLayout, QMessageBox, QPushButton, QScrollArea, QSizePolicy, QSlider, QVBoxLayout, QWidget)
 
 from .. import codefiles, markdown_lite
 from ..i18n import tr
@@ -504,3 +504,84 @@ class MemoryBar(QWidget):
             p.setPen(QColor(self.c["muted"]))
             p.drawText(QRectF(x + 14, 42, w, 18), (Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter).value, text)
             x += 14 + fm.horizontalAdvance(text) + 16
+
+
+class FlowLayout(QLayout):
+    """Lays widgets out left to right and wraps them onto the next line when the window is narrow (buttons never
+    overlap or stick out). The standard Qt "flow layout" example."""
+
+    def __init__(self, parent=None, margin: int = 0, hspacing: int = 8, vspacing: int = 8) -> None:
+        super().__init__(parent)
+        self._items: list = []
+        self._h, self._v = hspacing, vspacing
+        self.setContentsMargins(margin, margin, margin, margin)
+
+    def addItem(self, item) -> None:
+        self._items.append(item)
+
+    def count(self) -> int:
+        return len(self._items)
+
+    def itemAt(self, index: int):
+        return self._items[index] if 0 <= index < len(self._items) else None
+
+    def takeAt(self, index: int):
+        return self._items.pop(index) if 0 <= index < len(self._items) else None
+
+    def expandingDirections(self):
+        return Qt.Orientation(0)
+
+    def hasHeightForWidth(self) -> bool:
+        return True
+
+    def heightForWidth(self, width: int) -> int:
+        return self._layout(QRect(0, 0, width, 0), True)
+
+    def setGeometry(self, rect) -> None:
+        super().setGeometry(rect)
+        self._layout(rect, False)
+
+    def sizeHint(self):
+        return self.minimumSize()
+
+    def minimumSize(self):
+        size = QSize()
+        for item in self._items:
+            size = size.expandedTo(item.minimumSize())
+        m = self.contentsMargins()
+        return size + QSize(m.left() + m.right(), m.top() + m.bottom())
+
+    def _layout(self, rect, test_only: bool) -> int:
+        m = self.contentsMargins()
+        area = rect.adjusted(m.left(), m.top(), -m.right(), -m.bottom())
+        x, y, line_h = area.x(), area.y(), 0
+        for item in self._items:
+            if item.isEmpty():                    # hidden widgets take no room
+                continue
+            hint = item.sizeHint()
+            w = min(hint.width(), max(area.width(), 1))
+            if x > area.x() and x + w > area.right() + 1:
+                x = area.x()
+                y += line_h + self._v
+                line_h = 0
+            if not test_only:
+                item.setGeometry(QRect(QPoint(x, y), QSize(w, hint.height())))
+            x += w + self._h
+            line_h = max(line_h, hint.height())
+        return y + line_h - rect.y() + m.bottom()
+
+
+def scroll_page(page: QWidget) -> QScrollArea:
+    """Wraps a page so that a small window gets scroll bars instead of clipped or overlapping controls."""
+    area = QScrollArea()
+    area.setWidgetResizable(True)
+    area.setFrameShape(QFrame.Shape.NoFrame)
+    area.setObjectName("PageScroll")
+    area.setWidget(page)
+    return area
+
+
+def elide_flat(label: QLabel) -> None:
+    """A label that may be squeezed: it can shrink below its text instead of forcing the window wider."""
+    label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+    label.setMinimumWidth(0)

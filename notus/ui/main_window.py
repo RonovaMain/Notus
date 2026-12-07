@@ -5,7 +5,7 @@ import time
 from collections import deque
 
 from PyQt6.QtCore import Qt, QTimer
-from PyQt6.QtGui import QIcon, QKeySequence, QPixmap, QShortcut
+from PyQt6.QtGui import QGuiApplication, QIcon, QKeySequence, QPixmap, QShortcut
 from PyQt6.QtWidgets import (QApplication, QButtonGroup, QFileDialog, QFrame, QInputDialog, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMainWindow,
                              QMenu, QPushButton, QStackedWidget, QSystemTrayIcon, QVBoxLayout, QWidget)
 
@@ -15,6 +15,8 @@ from ..chats import ChatStore, export_markdown
 from ..context import AppContext
 from ..hardware import detect_hardware
 from ..i18n import tr
+from . import adaptive
+from .widgets import elide_flat, scroll_page
 from ..monitor import DeviceProbe, StatsPoller
 from ..assistants import ensure_seeded
 from ..share import ShareController
@@ -29,13 +31,29 @@ from .share_page import SharePage
 PAGE_CHAT, PAGE_ASSISTANTS, PAGE_MODELS, PAGE_SHARE, PAGE_SETTINGS, PAGE_ABOUT = range(6)
 
 
+def _screen_area() -> tuple:
+    """x, y, width, height of the usable screen (taskbar excluded); a safe default if Qt cannot tell."""
+    try:
+        g = QGuiApplication.primaryScreen().availableGeometry()
+        vals = (g.x(), g.y(), g.width(), g.height())
+        if all(isinstance(v, int) for v in vals) and vals[2] > 0 and vals[3] > 0:
+            return vals
+    except Exception:
+        pass
+    return 0, 0, 1366, 768
+
+
 class MainWindow(QMainWindow):
     def __init__(self, store, colors: dict) -> None:
         super().__init__()
         self.store = store
         self.setWindowTitle(APP_NAME)
-        self.resize(1320, 840)
-        self.setMinimumSize(1000, 660)
+        ax, ay, aw, ah = _screen_area()                 # start no bigger than the screen; shrinkable down to a small window
+        self.setMinimumSize(*adaptive.min_size(aw, ah))
+        w, h = adaptive.fit_window(aw, ah)
+        self.resize(w, h)
+        self.move(ax + (aw - w) // 2, ay + (ah - h) // 2)
+        self._sidebar_mode = ""
         self.setAcceptDrops(True)
         self._quitting = False                  # True = the next close really quits (not "hide to tray")
         self.tray: QSystemTrayIcon | None = None
@@ -82,7 +100,9 @@ class MainWindow(QMainWindow):
         side = QFrame()
         side.setObjectName("Sidebar")
         side.setFixedWidth(250)
+        self.side = side
         sl = QVBoxLayout(side)
+        self.side_layout = sl
         sl.setContentsMargins(14, 16, 14, 12)
         sl.setSpacing(8)
         brand = QHBoxLayout()
@@ -92,6 +112,7 @@ class MainWindow(QMainWindow):
             logo.setPixmap(pm.scaled(34, 34, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
         name = QLabel("NOTUS")
         name.setObjectName("Brand")
+        self.brand_name = name
         brand.addWidget(logo)
         brand.addWidget(name)
         brand.addStretch(1)
@@ -110,7 +131,9 @@ class MainWindow(QMainWindow):
         self.nav_group = QButtonGroup(self)
         self.nav_group.setExclusive(True)
         self.nav_buttons = []
-        for i, text in enumerate((tr("Chat"), tr("Assistants"), tr("Models"), tr("Remote & API"), tr("Settings"), tr("About"))):
+        self._nav_full = (tr("Chat"), tr("Assistants"), tr("Models"), tr("Remote & API"), tr("Settings"), tr("About"))
+        self._nav_icons = ("💬", "🧩", "📦", "🌐", "⚙", "ℹ")
+        for i, text in enumerate(self._nav_full):
             b = QPushButton(text)
             b.setObjectName("Nav")
             b.setCheckable(True)
@@ -120,6 +143,7 @@ class MainWindow(QMainWindow):
             sl.addWidget(b)
         ver = QLabel("v%s" % __version__)
         ver.setObjectName("Muted")
+        self.ver_lbl = ver
         sl.addWidget(ver)
         h.addWidget(side)
 
@@ -130,8 +154,10 @@ class MainWindow(QMainWindow):
         self.about_page = AboutPage(self.ctx)
         self.assistants_page = AssistantsPage(self.ctx)
         self.share_page = SharePage(self.ctx, self.share)
-        for p in (self.chat_page, self.assistants_page, self.models_page, self.share_page, self.settings_page, self.about_page):
-            self.stack.addWidget(p)
+        self.stack.addWidget(self.chat_page)
+        # the other pages scroll instead of clipping or overlapping their controls when the window is small
+        for p in (self.assistants_page, self.models_page, self.share_page, self.settings_page, self.about_page):
+            self.stack.addWidget(scroll_page(p))
         h.addWidget(self.stack, 1)
         self.chat_page.chat_changed.connect(self._on_chat_changed)
         self.chat_page.open_models.connect(lambda: self.show_page(PAGE_MODELS))
@@ -147,12 +173,45 @@ class MainWindow(QMainWindow):
         self.lbl_ram = QLabel("")
         self.lbl_gpu = QLabel("")
         self.lbl_be = QLabel("")
+        elide_flat(self.lbl_state)
         sb = self.statusBar()
         sb.setSizeGripEnabled(False)
         sb.addWidget(self.lbl_state)
         for w in (self.lbl_be, self.lbl_ram, self.lbl_gpu):
             sb.addPermanentWidget(w)
         self.show_page(0)
+
+    def resizeEvent(self, e) -> None:
+        super().resizeEvent(e)
+        self._adapt()
+
+    def showEvent(self, e) -> None:
+        super().showEvent(e)
+        self._adapt()
+
+    def _adapt(self) -> None:
+        """Folds the sidebar and the status bar to what fits the current window width."""
+        if not hasattr(self, "nav_buttons"):
+            return
+        w = self.width()
+        mode = adaptive.sidebar_mode(w)
+        if mode != self._sidebar_mode:
+            self._sidebar_mode = mode
+            compact = mode == "compact"
+            self.side.setFixedWidth(adaptive.SIDEBAR_WIDTH[mode])
+            self.side_layout.setContentsMargins(*((6, 16, 6, 12) if compact else (14, 16, 14, 12)))
+            self.brand_name.setVisible(not compact)
+            self.chat_list.setVisible(not compact)
+            self.ver_lbl.setVisible(not compact)
+            self.btn_new.setText("+" if compact else "+  " + tr("New chat"))
+            self.btn_new.setToolTip(tr("New chat") if compact else "")
+            for b, full, icon in zip(self.nav_buttons, self._nav_full, self._nav_icons):
+                b.setText(icon if compact else full)
+                b.setToolTip(full if compact else "")
+                b.setStyleSheet("text-align: center; padding: 9px 0;" if compact else "")
+        self.lbl_be.setVisible(w >= 900)
+        self.lbl_gpu.setVisible(w >= 820)
+        self.lbl_ram.setVisible(w >= 700)
 
     def show_page(self, idx: int) -> None:
         self.stack.setCurrentIndex(idx)

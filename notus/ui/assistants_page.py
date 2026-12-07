@@ -36,7 +36,8 @@ class AssistantsPage(QWidget):
         root.setSpacing(16)
 
         left, ll = _card()
-        left.setFixedWidth(300)
+        left.setMinimumWidth(230)
+        left.setMaximumWidth(300)
         t = QLabel(tr("Assistants"))
         t.setObjectName("H2")
         ll.addWidget(t)

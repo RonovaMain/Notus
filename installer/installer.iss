@@ -5,7 +5,7 @@
 
 #define MyAppName "Notus"
 #ifndef MyAppVersion
-  #define MyAppVersion "0.7.2"
+  #define MyAppVersion "0.8.3"
 #endif
 #define MyAppPublisher "Ronova"
 ; Same as REPO_URL in notus/__init__.py

@@ -20,7 +20,7 @@ from ..estimator import auto_gpu_layers, estimate, suggest_defaults
 from ..gguf import GGUFError, is_first_shard_or_single, read_gguf
 from ..hardware import pick_device
 from ..i18n import tr
-from .widgets import MemoryBar, SliderSpin
+from .widgets import FlowLayout, MemoryBar, SliderSpin
 
 TEMPLATES = ["", "chatml", "llama3", "llama2", "mistral-v1", "mistral-v7", "gemma", "phi3", "phi4",
              "deepseek", "vicuna", "zephyr", "command-r", "openchat"]
@@ -68,7 +68,8 @@ class ModelsPage(QWidget):
         root.setSpacing(16)
 
         left, ll = _card()
-        left.setFixedWidth(300)
+        left.setMinimumWidth(230)
+        left.setMaximumWidth(300)
         t = QLabel(tr("Library"))
         t.setObjectName("H2")
         ll.addWidget(t)
@@ -314,14 +315,13 @@ class ModelsPage(QWidget):
         ed.addWidget(self.card_params)
 
         # --- actions
-        row = QHBoxLayout()
+        row = FlowLayout(hspacing=10, vspacing=8)
         b_reset = QPushButton(tr("Reset to defaults"))
         b_reset.clicked.connect(lambda: self._apply_preset("balanced", reset=True))
         self.b_apply = QPushButton(tr("Save and load model"))
         self.b_apply.setObjectName("Primary")
         self.b_apply.clicked.connect(self._apply_and_load)
         row.addWidget(b_reset)
-        row.addStretch(1)
         row.addWidget(self.b_apply)
         ed.addLayout(row)
         ed.addStretch(1)

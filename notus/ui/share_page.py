@@ -15,6 +15,7 @@ from .. import tls
 from ..discovery import make_link
 from ..i18n import tr
 from ..share import lan_addresses
+from .widgets import FlowLayout
 
 try:                                    # optional: QR code for the phone link
     import segno
@@ -183,7 +184,12 @@ class SharePage(QWidget):
         lcol.addWidget(self.require_tls)
         b_cert = QPushButton(tr("New certificate…"))
         b_cert.clicked.connect(self._new_certificate)
-        lcol.addWidget(b_cert, 0, Qt.AlignmentFlag.AlignLeft)
+        b_cfp = QPushButton(tr("Copy fingerprint"))
+        b_cfp.clicked.connect(lambda: _copy(tls.pretty(self.share.tls_fp)))
+        crow = FlowLayout(hspacing=8, vspacing=8)
+        crow.addWidget(b_cfp)
+        crow.addWidget(b_cert)
+        lcol.addLayout(crow)
         self.link_note = QLabel()
         self.link_note.setObjectName("Muted")
         self.link_note.setWordWrap(True)
@@ -210,14 +216,13 @@ class SharePage(QWidget):
         self.urls_lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.urls_lbl.setWordWrap(True)
         wcol.addWidget(self.urls_lbl)
-        brow = QHBoxLayout()
+        brow = FlowLayout(hspacing=8, vspacing=8)
         b_open = QPushButton(tr("Open in browser"))
         b_open.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(self._web_url(False))))
         b_cl = QPushButton(tr("Copy link"))
         b_cl.clicked.connect(lambda: _copy(self._web_url(True)))
         brow.addWidget(b_open)
         brow.addWidget(b_cl)
-        brow.addStretch(1)
         wcol.addLayout(brow)
         self.qr_hint = QLabel(tr("Scan the code with your phone camera. The link already contains the access key."))
         self.qr_hint.setObjectName("Muted")
@@ -333,8 +338,10 @@ class SharePage(QWidget):
         if not lan:
             self.enc_label.setText("🔓 " + tr("Local mode: nothing leaves this computer, so no encryption is needed."))
         elif fp:
-            self.enc_label.setText("🔒 " + tr("Encrypted with TLS. Certificate fingerprint (SHA-256):") + "<br><tt>%s</tt>" % tls.pretty(fp)[:47] + "…")
-            self.enc_label.setToolTip(tls.pretty(fp))
+            mono = "font-family:Consolas,'DejaVu Sans Mono','Courier New',monospace;"
+            self.enc_label.setText("🔒 " + tr("Encrypted with TLS. Certificate fingerprint (SHA-256):")
+                                   + '<br><span style="%s">%s</span>' % (mono, "<br>".join(tls.pretty_lines(fp))))
+            self.enc_label.setToolTip(tr("Compare these 4 lines with the ones the phone shows when you add the server."))
         elif tls.available():
             self.enc_label.setText(tr("The encryption certificate is created when you press Apply."))
         else:

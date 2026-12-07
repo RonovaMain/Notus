@@ -17,7 +17,8 @@ from ..config import image_cap, image_side, vision_active
 from ..hardware import pick_device
 from ..i18n import tr
 from .project_dialog import ProjectDialog
-from .widgets import ChatView, SliderSpin
+from . import adaptive
+from .widgets import ChatView, FlowLayout, SliderSpin
 
 FILE_FILTER = ("Files (*.png *.jpg *.jpeg *.bmp *.gif *.webp *.pdf *.docx *.txt *.md *.csv *.json *.xml *.yaml *.yml "
                "*.log *.py *.js *.ts *.tsx *.vue *.java *.kt *.kts *.gradle *.c *.cpp *.h *.cs *.go *.rs *.php *.swift "
@@ -101,9 +102,8 @@ class ChatPage(QWidget):
 
         top = QFrame()
         top.setObjectName("Topbar")
-        tl = QHBoxLayout(top)
+        tl = FlowLayout(top, hspacing=10, vspacing=6)      # controls wrap onto a second row in a narrow window
         tl.setContentsMargins(16, 10, 16, 10)
-        tl.setSpacing(10)
         self.model_combo = QComboBox()
         self.model_combo.setMinimumWidth(220)
         self.model_combo.currentIndexChanged.connect(self._on_model_changed)
@@ -128,7 +128,6 @@ class ChatPage(QWidget):
         self.btn_params.toggled.connect(self._toggle_params)
         for w in (self.model_combo, self.btn_load, self.pill, self.assistant_combo, self.think_combo):
             tl.addWidget(w)
-        tl.addStretch(1)
         tl.addWidget(self.btn_log)
         tl.addWidget(self.btn_params)
         col.addWidget(top)
@@ -186,6 +185,7 @@ class ChatPage(QWidget):
         self.params = self._build_params()
         root.addWidget(self.params)
         self.params.setVisible(self.btn_params.isChecked())
+        self._params_tip = self.btn_params.toolTip()
 
     def _hint(self) -> str:
         return tr("Pick a model, press “Load model” and start chatting.\nEverything runs locally on your computer.")
@@ -344,9 +344,21 @@ class ChatPage(QWidget):
         self.ctx.store.save_later()
 
     def _toggle_params(self, on: bool) -> None:
-        self.params.setVisible(on)
         self.ctx.store.s.show_params_panel = on
         self.ctx.store.save_later()
+        self._update_params()
+
+    def _update_params(self) -> None:
+        """The parameters panel is 320 px wide: it folds away on a narrow page (the choice itself is kept)."""
+        wide = self.width() >= adaptive.PARAMS_MIN_PAGE_WIDTH
+        self.params.setVisible(adaptive.params_visible(self.btn_params.isChecked(), self.width()))
+        self.btn_params.setEnabled(wide)
+        self.btn_params.setToolTip(self._params_tip if wide else tr("Make the window wider to show the parameters panel."))
+
+    def resizeEvent(self, e) -> None:
+        super().resizeEvent(e)
+        if hasattr(self, "params"):
+            self._update_params()
 
     # ---- server state --------------------------------------------------
     def _toggle_load(self) -> None:
